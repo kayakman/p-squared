@@ -2,6 +2,7 @@
 // back whole with 0x13. Offsets as used by the official Prime app.
 
 import { indexToSlot, PRESET_COUNT } from "./preset.js";
+import { L } from "./i18n.js";
 
 export const GLOBALS_LENGTH = 98;
 
@@ -86,7 +87,7 @@ export function decodeGlobals(b: Buffer) {
 export function findGlobal(key: string): GlobalDef {
   const k = key.toLowerCase().replace(/\s+/g, " ").replace(/hz$/, "").trim();
   const d = GLOBAL_DEFS.find((x) => x.key === k);
-  if (!d) throw new Error(`Ajuste global desconocido: "${key}". Ajustes: ${GLOBAL_DEFS.map((x) => x.key).join(", ")}`);
+  if (!d) throw new Error(L(`Ajuste global desconocido: "${key}". Ajustes: ${GLOBAL_DEFS.map((x) => x.key).join(", ")}`, `Unknown global setting: "${key}". Settings: ${GLOBAL_DEFS.map((x) => x.key).join(", ")}`));
   return d;
 }
 
@@ -96,23 +97,23 @@ export function rawGlobal(d: GlobalDef, shown: string): number {
     case "switch":
       if (["on", "1", "true", "si", "sí"].includes(s)) return 1;
       if (["off", "0", "false", "no"].includes(s)) return 0;
-      throw new Error(`${d.label}: usa on u off.`);
+      throw new Error(L(`${d.label}: usa on u off.`, `${d.label}: use on or off.`));
     case "knob": {
       const n = Number(s);
-      if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error(`${d.label}: valor entero de 0 a 100.`);
+      if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error(L(`${d.label}: valor entero de 0 a 100.`, `${d.label}: whole number from 0 to 100.`));
       return n;
     }
     case "db": {
       const n = Number(s);
       if (Number.isNaN(n) || n < d.type.min || n > d.type.max || !Number.isInteger(n * 2)) {
-        throw new Error(`${d.label}: de ${d.type.min} a ${d.type.max} dB en pasos de 0.5.`);
+        throw new Error(L(`${d.label}: de ${d.type.min} a ${d.type.max} dB en pasos de 0.5.`, `${d.label}: ${d.type.min} to ${d.type.max} dB in 0.5 steps.`));
       }
       return Math.round((n + 12) * 2);
     }
     case "gain": {
       const norm = (x: string) => (x === "-inf" || x === "-∞" ? "-inf" : String(Number(x)));
       const i = INPUT_GAIN_STEPS.findIndex((x) => norm(x) === norm(s));
-      if (i < 0) throw new Error(`${d.label}: valores posibles ${INPUT_GAIN_STEPS.join(", ")} (dB).`);
+      if (i < 0) throw new Error(L(`${d.label}: valores posibles ${INPUT_GAIN_STEPS.join(", ")} (dB).`, `${d.label}: possible values ${INPUT_GAIN_STEPS.join(", ")} (dB).`));
       return i;
     }
   }

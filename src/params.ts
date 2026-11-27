@@ -1,3 +1,4 @@
+import { L } from "./i18n.js";
 // Parameter names and scales per model (P2 firmware V2.5.0, as shown by the
 // official Prime app). After [enabled, modelId], a module carries a fixed
 // number of u16 slots per type; the first N are the model's parameters and
@@ -116,11 +117,11 @@ export function displayValue(scale: Scale, raw: number): number | "OFF" {
 /** Inverse of displayValue; throws when out of range. */
 export function rawValue(scale: Scale, shown: number | "OFF"): number {
   if (shown === "OFF") {
-    if (!scale.off) throw new Error("Este parámetro no admite OFF.");
+    if (!scale.off) throw new Error(L("Este parámetro no admite OFF.", "This parameter does not accept OFF."));
     return 0;
   }
   if (shown < scale.min - 1e-9 || shown > scale.max + 1e-9) {
-    throw new Error(`Valor ${shown} fuera de rango (${scale.min}…${scale.max}${scale.unit ? " " + scale.unit : ""}).`);
+    throw new Error(L(`Valor ${shown} fuera de rango (${scale.min}…${scale.max}${scale.unit ? " " + scale.unit : ""}).`, `Value ${shown} out of range (${scale.min}…${scale.max}${scale.unit ? " " + scale.unit : ""}).`));
   }
   if (scale.raw === "value") return Math.round(shown);
   return Math.round((shown - scale.min) / scale.step);

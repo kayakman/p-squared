@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Editor del Mooer Prime P2 por USB (CLI p2)",
   "scripts": {
-    "test": "tsx --test test/*.test.ts",
+    "test": "P2_LANG=es tsx --test test/*.test.ts",
     "build": "tsc",
     "dev": "tsx src/cli.ts"
   },

@@ -20,9 +20,13 @@ struct ContentView: View {
                     EditorView()
                 } else {
                     ContentUnavailableView {
-                        Label(store.busy ? "Conectando con el pedal…" : "Sin pedal", systemImage: "cable.connector")
+                        if store.busy {
+                            Label("Conectando con el pedal…", systemImage: "cable.connector")
+                        } else {
+                            Label("Sin pedal", systemImage: "cable.connector")
+                        }
                     } description: {
-                        Text(store.busy ? "" : "Conecta el Prime P2 por USB y cierra Prime Studio y la app Prime.")
+                        if !store.busy { Text("Conecta el Prime P2 por USB y cierra Prime Studio y la app Prime.") }
                     } actions: {
                         Button("Reintentar") { Task { await store.loadAll() } }
                     }
@@ -43,11 +47,36 @@ struct ContentView: View {
         .navigationSubtitle(subtitle)
         .sheet(isPresented: $showGlobals) { GlobalsView() }
         .sheet(isPresented: $showFiles) { FilesView() }
+        .alert(unsavedTitle, isPresented: Binding(get: { store.switchRequest != nil }, set: { if !$0 { store.switchRequest = nil } })) {
+            let target = store.switchRequest
+            Button("Guardar y cambiar") { if let target { Task { await store.resolveSwitch(to: target, save: true) } } }
+                .disabled(!store.canWriteCurrent)
+            Button("Descartar y cambiar", role: .destructive) { if let target { Task { await store.resolveSwitch(to: target, save: false) } } }
+            Button("Cancelar", role: .cancel) { store.switchRequest = nil }
+        } message: {
+            Text("Si cambias de preset sin guardar, el pedal descarta los cambios.")
+        }
+        .alert(lostTitle, isPresented: Binding(get: { store.lostEdits != nil }, set: { if !$0 { store.lostEdits = nil } })) {
+            let lost = store.lostEdits
+            Button("Recuperar y guardar") { if let lost { Task { await store.recoverLostEdits(lost) } } }
+            Button("Descartar", role: .destructive) { store.lostEdits = nil }
+        } message: {
+            Text("Se ha cambiado de preset en el pedal y los cambios sin guardar se han perdido allí. La app los conserva y puede volver a escribirlos y guardarlos.")
+        }
+    }
+
+    private var unsavedTitle: String {
+        String(localized: "Hay cambios sin guardar en \(store.preset?.slot ?? "")")
+    }
+
+    private var lostTitle: String {
+        String(localized: "Cambios sin guardar en \(store.lostEdits?.slot ?? "")")
     }
 
     private var subtitle: String {
-        guard let info = store.info else { return store.connected ? "" : "desconectado" }
-        return "\(info.device) · \(info.version)" + (store.connected ? "" : " · desconectado")
+        let off = String(localized: "desconectado")
+        guard let info = store.info else { return store.connected ? "" : off }
+        return "\(info.device) · \(info.version)" + (store.connected ? "" : " · " + off)
     }
 }
 
@@ -101,7 +130,7 @@ struct PresetListView: View {
         let writable = store.config?.canWrite(p.slot) ?? false
         return Button {
             guard !active else { return }
-            Task { await store.select(p) }
+            store.requestSelect(p)
         } label: {
             HStack {
                 Text(p.slot).monospacedDigit().frame(width: 34, alignment: .leading).foregroundStyle(.secondary)
@@ -114,12 +143,12 @@ struct PresetListView: View {
                 }
                 Spacer()
                 if !writable { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Protegido en la configuración") }
-                if active { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.orange) }
+                if active { Image(systemName: "speaker.wave.2.fill").foregroundStyle(Palette.accent) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(active ? Color.orange.opacity(0.18) : Color.clear)
+        .listRowBackground(active ? Palette.highlight : Color.clear)
         .disabled(store.busy)
     }
 }

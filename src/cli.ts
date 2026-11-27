@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { L } from "./i18n.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canWrite, loadConfig } from "./config.js";
@@ -130,7 +131,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         break;
       }
       case "get": {
-        if (!rest[0]) throw new Error("Falta el preset: p2 get 19A");
+        if (!rest[0]) throw new Error(L("Falta el preset: p2 get 19A", "Missing preset: p2 get 19A"));
         const buf = await p2.read("presetParams", [parsePresetRef(rest[0])]);
         const preset = await nameUserSlots(p2, decodePreset(buf));
         const out = flags.has("--hex") ? { ...preset, hex: buf.toString("hex") } : preset;
@@ -157,7 +158,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       case "global": {
         const value = rest[rest.length - 1];
         const key = rest.slice(0, -1).join(" ");
-        if (!key || value === undefined) throw new Error('Uso: p2 global <ajuste> <valor>, p. ej. p2 global geq 100 -1.5 · p2 global cabsim off');
+        if (!key || value === undefined) throw new Error(L('Uso: p2 global <ajuste> <valor>, p. ej. p2 global geq 100 -1.5 · p2 global cabsim off', 'Usage: p2 global <setting> <value>, e.g. p2 global geq 100 -1.5 · p2 global cabsim off'));
         const d = findGlobal(key);
         const raw = rawGlobal(d, value);
         const r = await p2.writeGlobals((b) => setGlobal(b, d, raw));
@@ -179,7 +180,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         break;
       }
       case "select": {
-        if (!rest[0]) throw new Error("Uso: p2 select <preset>");
+        if (!rest[0]) throw new Error(L("Uso: p2 select <preset>", "Usage: p2 select <preset>"));
         const index = parsePresetRef(rest[0]);
         const r = await p2.selectPreset(index);
         const names = decodeNames(await p2.read("presetNames", [index, index]));
@@ -190,7 +191,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       case "file": {
         const [sub, kind, slotText, a3] = rest;
         const slot = Number(slotText);
-        const usage = "Uso: p2 file get|put|rm|rename <gir|drive|preamp|entire> <hueco 1-10> [...]";
+        const usage = L("Uso: p2 file get|put|rm|rename <gir|drive|preamp|entire> <hueco 1-10> [...]", "Usage: p2 file get|put|rm|rename <gir|drive|preamp|entire> <slot 1-10> [...]");
         if (!sub || !kind || !slotText) throw new Error(usage);
         const label = `${fileKind(kind).label} ${slot}`;
         const safeName = (n: string) => n.replace(/[^\w.-]+/g, "_");
@@ -213,9 +214,9 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
           fs.writeFileSync(out, f.data);
           print(json, { kind, slot, name: f.name, bytes: f.data.length, file: out }, () => `${label} "${f.name}" (${f.data.length} bytes) → ${out}`);
         } else if (sub === "put") {
-          if (!a3) throw new Error("Uso: p2 file put <tipo> <hueco> <fichero .wav/.gir/.gnr> [--name Nombre]");
+          if (!a3) throw new Error(L("Uso: p2 file put <tipo> <hueco> <fichero .wav/.gir/.gnr> [--name Nombre]", "Usage: p2 file put <kind> <slot> <file .wav/.gir/.gnr> [--name Name]"));
           const src = fs.readFileSync(a3);
-          const data = /\.wav$/i.test(a3) ? (kind === "gir" ? wavToIr(src) : (() => { throw new Error("Solo los IR (gir) se pueden subir desde WAV."); })()) : src;
+          const data = /\.wav$/i.test(a3) ? (kind === "gir" ? wavToIr(src) : (() => { throw new Error(L("Solo los IR (gir) se pueden subir desde WAV.", "Only IRs (gir) can be uploaded from WAV.")); })()) : src;
           const name = cleanName(options["--name"] ?? path.basename(a3).replace(/\.[^.]+$/, ""));
           const previous = await keep();
           await uploadFile(p2, kind, slot, name, data);
@@ -231,10 +232,10 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
           print(json, { kind, slot, removed: removed.name, savedTo: previous?.file, verified: !still }, () =>
             `${label}: "${removed.name}" borrado` + (still ? " · ¡el hueco sigue ocupado!" : "") + (previous ? `\nCopia en ${previous.file}` : ""));
         } else if (sub === "rename") {
-          if (!a3) throw new Error("Uso: p2 file rename <tipo> <hueco> <nombre nuevo>");
+          if (!a3) throw new Error(L("Uso: p2 file rename <tipo> <hueco> <nombre nuevo>", "Usage: p2 file rename <kind> <slot> <new name>"));
           const name = cleanName(rest.slice(3).join(" "));
           const previous = await keep();
-          if (!previous) throw new Error(`${label} está vacío.`);
+          if (!previous) throw new Error(L(`${label} está vacío.`, `${label} is empty.`));
           // There is no rename command: delete and upload the same data with the new name.
           await deleteFile(p2, kind, slot);
           await uploadFile(p2, kind, slot, name, previous.data);
@@ -316,7 +317,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       case "off": {
         const [ref, selector, param, value] = rest;
         if (!ref || !selector || (cmd === "set" && (!param || value === undefined))) {
-          throw new Error(cmd === "set" ? "Uso: p2 set <preset> <módulo> <parámetro> <valor>" : `Uso: p2 ${cmd} <preset> <módulo>`);
+          throw new Error(cmd === "set" ? L("Uso: p2 set <preset> <módulo> <parámetro> <valor>", "Usage: p2 set <preset> <module> <parameter> <value>") : L(`Uso: p2 ${cmd} <preset> <módulo>`, `Usage: p2 ${cmd} <preset> <module>`));
         }
         const index = parsePresetRef(ref);
         const snap = await snapshot(p2, index);
@@ -343,10 +344,13 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       case "apply": {
         const [ref, a1, a2] = rest;
         const usage: Record<string, string> = {
-          model: "p2 model <preset> <módulo> <modelo>", add: "p2 add <preset> <tipo> <modelo>",
-          rm: "p2 rm <preset> <módulo>", move: "p2 move <preset> <módulo> <posición>", apply: "p2 apply <preset> <fichero.json>",
+          model: L("p2 model <preset> <módulo> <modelo>", "p2 model <preset> <module> <model>"),
+          add: L("p2 add <preset> <tipo> <modelo>", "p2 add <preset> <type> <model>"),
+          rm: L("p2 rm <preset> <módulo>", "p2 rm <preset> <module>"),
+          move: L("p2 move <preset> <módulo> <posición>", "p2 move <preset> <module> <position>"),
+          apply: L("p2 apply <preset> <fichero.json>", "p2 apply <preset> <file.json>"),
         };
-        if (!ref || !a1 || (cmd !== "rm" && cmd !== "apply" && a2 === undefined)) throw new Error(`Uso: ${usage[cmd]}`);
+        if (!ref || !a1 || (cmd !== "rm" && cmd !== "apply" && a2 === undefined)) throw new Error(L(`Uso: ${usage[cmd]}`, `Usage: ${usage[cmd]}`));
         const index = parsePresetRef(ref);
         const target = cmd === "apply" ? JSON.parse(fs.readFileSync(a1, "utf8")) : null;
         const snap = await snapshot(p2, index);
@@ -379,7 +383,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       }
       case "copy": {
         const [fromRef, toRef] = rest;
-        if (!fromRef || !toRef) throw new Error("Uso: p2 copy <origen> <destino>");
+        if (!fromRef || !toRef) throw new Error(L("Uso: p2 copy <origen> <destino>", "Usage: p2 copy <source> <destination>"));
         const from = parsePresetRef(fromRef), to = parsePresetRef(toRef);
         const snapTo = await snapshotAny(p2, to);
         const r = await copyPreset(p2, from, to, options["--name"]);
@@ -389,7 +393,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         break;
       }
       case "save": {
-        if (!rest[0]) throw new Error("Uso: p2 save <preset> [--name \"Nombre\"]");
+        if (!rest[0]) throw new Error(L("Uso: p2 save <preset> [--name \"Nombre\"]", "Usage: p2 save <preset> [--name \"Name\"]"));
         const index = parsePresetRef(rest[0]);
         const snap = await snapshot(p2, index);
         const preset = await savePreset(p2, index, options["--name"]);
@@ -398,11 +402,11 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       }
       case "restore": {
         const [ref, file] = rest;
-        if (!ref || !file) throw new Error("Uso: p2 restore <preset> <copia.json>");
+        if (!ref || !file) throw new Error(L("Uso: p2 restore <preset> <copia.json>", "Usage: p2 restore <preset> <backup.json>"));
         const index = parsePresetRef(ref);
         const data = JSON.parse(fs.readFileSync(file, "utf8"));
         const entry = (data.presets ?? []).find((x: { index: number }) => x.index === index);
-        if (!entry?.hex) throw new Error(`La copia no contiene el preset ${indexToSlot(index)}.`);
+        if (!entry?.hex) throw new Error(L(`La copia no contiene el preset ${indexToSlot(index)}.`, `The backup does not contain preset ${indexToSlot(index)}.`));
         const snap = await snapshot(p2, index);
         const r = await restorePreset(p2, index, Buffer.from(entry.hex, "hex"));
         print(json, { slot: indexToSlot(index), log: r.log, saved: r.saved, identical: r.identical, snapshot: snap }, () =>
@@ -411,7 +415,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         break;
       }
       default:
-        throw new Error(`Orden desconocida: ${cmd}. Prueba p2 help.`);
+        throw new Error(L(`Orden desconocida: ${cmd}. Prueba p2 help.`, `Unknown command: ${cmd}. Try p2 help.`));
     }
   } finally {
     if (!shared) p2.close();
@@ -566,7 +570,7 @@ async function serve() {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       // After a transport error the HID handle may be unusable: reopen on the next request.
-      if (/sin respuesta|no encuentro|could not|cannot write|device/i.test(message)) {
+      if (/sin respuesta|no encuentro|no response|cannot find|could not|cannot write|device/i.test(message)) {
         device?.close();
         device = null;
       }

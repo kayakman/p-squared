@@ -1,4 +1,5 @@
 import { modelName, moduleType, USER_FILE_KIND, USER_FILE_MODEL, USER_FILE_TYPE, userSlotOf } from "./models.js";
+import { L } from "./i18n.js";
 import { displayValue, paramDefs } from "./params.js";
 
 // The P2 numbers presets by bank 0-19 and letter A-D (manual, "Saving a preset").
@@ -9,14 +10,14 @@ export const PRESET_COUNT = BANKS * PER_BANK;
 
 export function slotToIndex(slot: string): number {
   const m = /^(\d{1,2})([A-Da-d])$/.exec(slot.trim());
-  if (!m) throw new Error(`Preset "${slot}" no válido: usa banco 0-19 y letra A-D, p. ej. 10D.`);
+  if (!m) throw new Error(L(`Preset "${slot}" no válido: usa banco 0-19 y letra A-D, p. ej. 10D.`, `Invalid preset "${slot}": use bank 0-19 and letter A-D, e.g. 10D.`));
   const bank = Number(m[1]);
-  if (bank >= BANKS) throw new Error(`El banco ${bank} no existe: el P2 tiene bancos 0-19.`);
+  if (bank >= BANKS) throw new Error(L(`El banco ${bank} no existe: el P2 tiene bancos 0-19.`, `Bank ${bank} does not exist: the P2 has banks 0-19.`));
   return bank * PER_BANK + "ABCD".indexOf(m[2].toUpperCase()) + 1;
 }
 
 export function indexToSlot(index: number): string {
-  if (!Number.isInteger(index) || index < 1 || index > PRESET_COUNT) throw new Error(`Índice ${index} fuera de rango.`);
+  if (!Number.isInteger(index) || index < 1 || index > PRESET_COUNT) throw new Error(L(`Índice ${index} fuera de rango.`, `Index ${index} out of range.`));
   return `${Math.floor((index - 1) / PER_BANK)}${"ABCD"[(index - 1) % PER_BANK]}`;
 }
 
@@ -65,7 +66,7 @@ export interface Preset {
 // Reply to command 0x21: index, name[20], 20 x (position, type, byteLen, u16 LE values),
 // then five user-file sections: count, count x (position, name[50]).
 export function decodePreset(buf: Buffer): Preset {
-  if (buf.length < 21) throw new Error("Respuesta de preset vacía.");
+  if (buf.length < 21) throw new Error(L("Respuesta de preset vacía.", "Empty preset reply."));
   const index = buf[0];
   const name = cstr(buf.subarray(1, 21));
   let o = 21;
@@ -163,7 +164,7 @@ export function decodeFiles(b: Buffer) {
 export function encodeModule(position: number, type: number, values: number[]): number[] {
   const out = [position, type, values.length * 2];
   for (const v of values) {
-    if (!Number.isInteger(v) || v < 0 || v > 0xffff) throw new Error(`Valor crudo ${v} no cabe en u16.`);
+    if (!Number.isInteger(v) || v < 0 || v > 0xffff) throw new Error(L(`Valor crudo ${v} no cabe en u16.`, `Raw value ${v} does not fit in u16.`));
     out.push(v & 0xff, v >> 8);
   }
   return out;

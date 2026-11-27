@@ -8,6 +8,7 @@
 //   0x67 [type, slot u16, action 1, name]   -> 0x68  delete (byte 3 of the reply: 1 = done)
 
 import { assertFileWritable } from "./config.js";
+import { L } from "./i18n.js";
 import { P2 } from "./device.js";
 import { decodeFiles } from "./preset.js";
 
@@ -20,18 +21,18 @@ export const FILE_KINDS: Record<string, { type: number; label: string }> = {
 
 export function fileKind(kind: string) {
   const k = FILE_KINDS[kind.toLowerCase()];
-  if (!k) throw new Error(`Tipo de fichero desconocido: "${kind}". Usa: ${Object.keys(FILE_KINDS).join(", ")}`);
+  if (!k) throw new Error(L(`Tipo de fichero desconocido: "${kind}". Usa: ${Object.keys(FILE_KINDS).join(", ")}`, `Unknown file kind: "${kind}". Use: ${Object.keys(FILE_KINDS).join(", ")}`));
   return k;
 }
 
 export function checkSlot(slot: number) {
-  if (!Number.isInteger(slot) || slot < 1 || slot > 10) throw new Error(`Hueco ${slot} fuera de rango (1-10).`);
+  if (!Number.isInteger(slot) || slot < 1 || slot > 10) throw new Error(L(`Hueco ${slot} fuera de rango (1-10).`, `Slot ${slot} out of range (1-10).`));
 }
 
 /** Names like the official tools accept: printable ASCII, up to 50 characters. */
 export function cleanName(name: string) {
   const n = name.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
-  if (!n) throw new Error("El nombre del fichero no puede quedar vacío.");
+  if (!n) throw new Error(L("El nombre del fichero no puede quedar vacío.", "The file name cannot be empty."));
   return n;
 }
 
@@ -48,13 +49,13 @@ export async function downloadFile(p2: P2, kind: string, slot: number) {
   checkSlot(slot);
   const frame = (i: number) => p2.read("fileRead", [type, ...u16(slot), ...u32(i)], 3000);
   const first = await frame(0);
-  if (first.length < 14 || first[3] === 0) throw new Error(`El hueco ${slot} de ${FILE_KINDS[kind].label} está vacío.`);
+  if (first.length < 14 || first[3] === 0) throw new Error(L(`El hueco ${slot} de ${FILE_KINDS[kind].label} está vacío.`, `${FILE_KINDS[kind].label} slot ${slot} is empty.`));
   const total = first.readUInt32LE(4);
   const name = first.subarray(14, 14 + first.readUInt16LE(12)).toString("latin1").replace(/\0+$/, "");
   const chunks: Buffer[] = [];
   for (let i = 1; i < total; i++) {
     const f = await frame(i);
-    if (f.readUInt32LE(8) !== i) throw new Error(`Trama ${i} desordenada al bajar el fichero.`);
+    if (f.readUInt32LE(8) !== i) throw new Error(L(`Trama ${i} desordenada al bajar el fichero.`, `Frame ${i} out of order while downloading the file.`));
     chunks.push(Buffer.from(f.subarray(14, 14 + f.readUInt16LE(12))));
   }
   return { kind, slot, name, data: Buffer.concat(chunks) };
@@ -66,7 +67,7 @@ export async function uploadFile(p2: P2, kind: string, slot: number, name: strin
   checkSlot(slot);
   assertFileWritable(kind, slot);
   const nameBytes = [...Buffer.from(cleanName(name), "latin1")];
-  if (!data.length) throw new Error("El fichero está vacío.");
+  if (!data.length) throw new Error(L("El fichero está vacío.", "The file is empty."));
   const CHUNK = 400;
   const total = Math.ceil(data.length / CHUNK) + 1;
   p2.armFileWrite(kind, slot);
@@ -78,10 +79,10 @@ export async function uploadFile(p2: P2, kind: string, slot: number, name: strin
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         try {
           const r = await p2.request(0x61, payload, 0x62, 1500);
-          if (r[0] === 0) throw new Error(`el pedal rechazó la trama ${i + 1}/${total}`);
+          if (r[0] === 0) throw new Error(L(`el pedal rechazó la trama ${i + 1}/${total}`, `the pedal rejected frame ${i + 1}/${total}`));
           ok = true;
         } catch (e) {
-          if (attempt === 2) throw new Error(`Subida interrumpida: ${(e as Error).message}`);
+          if (attempt === 2) throw new Error(L(`Subida interrumpida: ${(e as Error).message}`, `Upload interrupted: ${(e as Error).message}`));
         }
       }
       onProgress?.(i + 1, total);
@@ -97,11 +98,11 @@ export async function deleteFile(p2: P2, kind: string, slot: number) {
   checkSlot(slot);
   assertFileWritable(kind, slot);
   const current = (await listFiles(p2, kind)).find((f) => f.slot === slot);
-  if (!current?.used) throw new Error(`El hueco ${slot} de ${FILE_KINDS[kind].label} ya está vacío.`);
+  if (!current?.used) throw new Error(L(`El hueco ${slot} de ${FILE_KINDS[kind].label} ya está vacío.`, `${FILE_KINDS[kind].label} slot ${slot} is already empty.`));
   p2.armFileWrite(kind, slot);
   try {
     const r = await p2.request(0x67, [type, ...u16(slot), 1, ...Buffer.from(current.name.slice(0, 50), "latin1")], 0x68, 3000);
-    if (r[3] !== 1) throw new Error("El pedal no confirmó el borrado.");
+    if (r[3] !== 1) throw new Error(L("El pedal no confirmó el borrado.", "The pedal did not confirm the deletion."));
   } finally {
     p2.disarmFileWrite();
   }
@@ -115,7 +116,7 @@ export async function deleteFile(p2: P2, kind: string, slot: number) {
  * official tools do: first channel at 44.1 kHz, first 1024 samples, float32 LE.
  */
 export function wavToIr(wav: Buffer): Buffer {
-  if (wav.toString("latin1", 0, 4) !== "RIFF" || wav.toString("latin1", 8, 12) !== "WAVE") throw new Error("No es un fichero WAV.");
+  if (wav.toString("latin1", 0, 4) !== "RIFF" || wav.toString("latin1", 8, 12) !== "WAVE") throw new Error(L("No es un fichero WAV.", "Not a WAV file."));
   let o = 12, fmt: { format: number; channels: number; rate: number; bits: number } | null = null, data: Buffer | null = null;
   while (o + 8 <= wav.length) {
     const id = wav.toString("latin1", o, o + 4), size = wav.readUInt32LE(o + 4);
@@ -127,18 +128,18 @@ export function wavToIr(wav: Buffer): Buffer {
     } else if (id === "data") data = body;
     o += 8 + size + (size & 1);
   }
-  if (!fmt || !data) throw new Error("WAV sin datos de audio.");
+  if (!fmt || !data) throw new Error(L("WAV sin datos de audio.", "WAV without audio data."));
   const bytes = fmt.bits / 8, step = bytes * fmt.channels, n = Math.floor(data.length / step);
   const sample = (i: number) => {
     const p = i * step;
     if (fmt!.format === 3 && fmt!.bits === 32) return data!.readFloatLE(p);
     if (fmt!.format === 3 && fmt!.bits === 64) return data!.readDoubleLE(p);
-    if (fmt!.format !== 1) throw new Error(`Formato WAV no admitido (${fmt!.format}).`);
+    if (fmt!.format !== 1) throw new Error(L(`Formato WAV no admitido (${fmt!.format}).`, `Unsupported WAV format (${fmt!.format}).`));
     if (fmt!.bits === 16) return data!.readInt16LE(p) / 32768;
     if (fmt!.bits === 24) return data!.readIntLE(p, 3) / 8388608;
     if (fmt!.bits === 32) return data!.readInt32LE(p) / 2147483648;
     if (fmt!.bits === 8) return (data![p] - 128) / 128;
-    throw new Error(`WAV de ${fmt!.bits} bits no admitido.`);
+    throw new Error(L(`WAV de ${fmt!.bits} bits no admitido.`, `${fmt!.bits}-bit WAV not supported.`));
   };
   const src = Float64Array.from({ length: n }, (_, i) => sample(i));
   const out = Buffer.alloc(1024 * 4);
@@ -170,11 +171,11 @@ function resampleAt(src: Float64Array, x: number, cut: number) {
 export async function deviceBackup(p2: P2, onProgress?: (done: number, total: number) => void) {
   const head = await p2.read("deviceBackup", [0, 0], 3000);
   const total = head.readUInt16LE(0);
-  if (!total) throw new Error("El pedal no tiene datos de copia.");
+  if (!total) throw new Error(L("El pedal no tiene datos de copia.", "The pedal has no backup data."));
   const frames: Buffer[] = [];
   for (let i = 1; i <= total; i++) {
     const f = await p2.read("deviceBackup", [i & 0xff, i >> 8], 3000);
-    if (f.readUInt16LE(0) !== i) throw new Error(`Trama ${i} desordenada en la copia del pedal.`);
+    if (f.readUInt16LE(0) !== i) throw new Error(L(`Trama ${i} desordenada en la copia del pedal.`, `Frame ${i} out of order in the pedal backup.`));
     frames.push(Buffer.from(f.subarray(4, 4 + f.readUInt16LE(2))));
     onProgress?.(i, total);
   }

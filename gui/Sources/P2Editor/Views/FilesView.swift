@@ -43,8 +43,9 @@ struct FilesView: View {
         }
         .alert("Nombre del fichero", isPresented: Binding(get: { pendingUpload != nil }, set: { if !$0 { pendingUpload = nil } })) {
             TextField("Nombre", text: $uploadName)
+            let upload = pendingUpload // captured now: closing the alert clears pendingUpload
             Button("Subir") {
-                if let p = pendingUpload { Task { await store.uploadFile(kind: kind, slot: p.slot, from: p.url, name: uploadName) } }
+                if let upload { Task { await store.uploadFile(kind: kind, slot: upload.slot, from: upload.url, name: uploadName) } }
                 pendingUpload = nil
             }
             Button("Cancelar", role: .cancel) { pendingUpload = nil }
@@ -55,16 +56,18 @@ struct FilesView: View {
         }
         .alert("Renombrar", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Nombre", text: $newName)
+            let target = renaming
             Button("Renombrar") {
-                if let f = renaming { Task { await store.renameFile(kind: kind, slot: f.slot, to: newName) } }
+                if let target { Task { await store.renameFile(kind: kind, slot: target.slot, to: newName) } }
                 renaming = nil
             }
             Button("Cancelar", role: .cancel) { renaming = nil }
         }
         .confirmationDialog("¿Borrar \"\(deleting?.name ?? "")\" del hueco \(deleting?.slot ?? 0)?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            let target = deleting
             Button("Borrar", role: .destructive) {
-                if let f = deleting { Task { await store.deleteFile(kind: kind, slot: f.slot) } }
+                if let target { Task { await store.deleteFile(kind: kind, slot: target.slot) } }
                 deleting = nil
             }
         } message: {
@@ -85,7 +88,7 @@ struct FilesView: View {
                 Button { deleting = f } label: { Image(systemName: "trash") }.help("Borrar").disabled(!writable)
             }
             Button { uploadSlot = f.slot } label: { Image(systemName: "arrow.up.circle") }
-                .help(f.used ? "Sustituir subiendo otro fichero" : "Subir un fichero")
+                .help(f.used ? Text("Sustituir subiendo otro fichero") : Text("Subir un fichero"))
                 .disabled(!writable)
         }
         .buttonStyle(.borderless)

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { L } from "./i18n.js";
 import os from "node:os";
 import path from "node:path";
 import { indexToSlot, parsePresetRef } from "./preset.js";
@@ -28,17 +29,17 @@ export function loadConfig(): WriteConfig {
     raw = JSON.parse(fs.readFileSync(file, "utf8"));
     exists = true;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`No puedo leer ${file}: ${(e as Error).message}`);
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(L(`No puedo leer ${file}: ${(e as Error).message}`, `Cannot read ${file}: ${(e as Error).message}`));
   }
   const refs = (list: unknown, key: string) => {
     if (list === undefined) return null;
-    if (!Array.isArray(list)) throw new Error(`${file}: "${key}" debe ser una lista de presets, p. ej. ["19A"].`);
+    if (!Array.isArray(list)) throw new Error(L(`${file}: "${key}" debe ser una lista de presets, p. ej. ["19A"].`, `${file}: "${key}" must be a list of presets, e.g. ["19A"].`));
     return list.map((r) => parsePresetRef(String(r)));
   };
   const fileRefs = (list: unknown, key: string) => {
     if (list === undefined) return null;
     if (!Array.isArray(list) || !list.every((r) => /^(gir|drive|preamp|entire):([1-9]|10)$/i.test(String(r)))) {
-      throw new Error(`${file}: "files.${key}" debe ser una lista como ["gir:9", "drive:3"].`);
+      throw new Error(L(`${file}: "files.${key}" debe ser una lista como ["gir:9", "drive:3"].`, `${file}: "files.${key}" must be a list like ["gir:9", "drive:3"].`));
     }
     return list.map((r) => String(r).toLowerCase());
   };
@@ -53,10 +54,10 @@ export function loadConfig(): WriteConfig {
 /** Throws if the configuration forbids writing `index`. */
 export function assertWritable(index: number, cfg = loadConfig()) {
   if (cfg.protected.includes(index)) {
-    throw new Error(`${indexToSlot(index)} está protegido en ${cfg.file}.`);
+    throw new Error(L(`${indexToSlot(index)} está protegido en ${cfg.file}.`, `${indexToSlot(index)} is protected in ${cfg.file}.`));
   }
   if (cfg.writable && !cfg.writable.includes(index)) {
-    throw new Error(`${indexToSlot(index)} no está en la lista "writable" de ${cfg.file} (${cfg.writable.map(indexToSlot).join(", ")}).`);
+    throw new Error(L(`${indexToSlot(index)} no está en la lista "writable" de ${cfg.file} (${cfg.writable.map(indexToSlot).join(", ")}).`, `${indexToSlot(index)} is not in the "writable" list of ${cfg.file} (${cfg.writable.map(indexToSlot).join(", ")}).`));
   }
 }
 
@@ -72,8 +73,8 @@ export function canWrite(index: number, cfg = loadConfig()) {
 /** Throws if the configuration forbids writing user file slot `kind:slot` (e.g. gir:9). */
 export function assertFileWritable(kind: string, slot: number, cfg = loadConfig()) {
   const ref = `${kind.toLowerCase()}:${slot}`;
-  if (cfg.files.protected.includes(ref)) throw new Error(`El fichero ${ref} está protegido en ${cfg.file}.`);
+  if (cfg.files.protected.includes(ref)) throw new Error(L(`El fichero ${ref} está protegido en ${cfg.file}.`, `File ${ref} is protected in ${cfg.file}.`));
   if (cfg.files.writable && !cfg.files.writable.includes(ref)) {
-    throw new Error(`El fichero ${ref} no está en "files.writable" de ${cfg.file} (${cfg.files.writable.join(", ")}).`);
+    throw new Error(L(`El fichero ${ref} no está en "files.writable" de ${cfg.file} (${cfg.files.writable.join(", ")}).`, `File ${ref} is not in "files.writable" of ${cfg.file} (${cfg.files.writable.join(", ")}).`));
   }
 }

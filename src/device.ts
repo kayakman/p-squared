@@ -1,4 +1,5 @@
 import HID from "node-hid";
+import { L } from "./i18n.js";
 import { execFileSync } from "node:child_process";
 import { assertFileWritable, assertWritable } from "./config.js";
 import { indexToSlot } from "./preset.js";
@@ -91,11 +92,11 @@ export class P2 {
     const apps = conflictingApps();
     if (apps.length) {
       throw new DeviceBusyError(
-        `Cierra ${apps.join(" y ")} antes de usar p2: comparten la conexión USB con el pedal.`,
+        L(`Cierra ${apps.join(" y ")} antes de usar p2: comparten la conexión USB con el pedal.`, `Quit ${apps.join(" and ")} before using p2: they share the USB connection with the pedal.`),
       );
     }
     const info = HID.devices().find((d) => d.vendorId === VENDOR_ID && d.productId === PRODUCT_ID);
-    if (!info?.path) throw new Error("No encuentro el Prime P2 por USB.");
+    if (!info?.path) throw new Error(L("No encuentro el Prime P2 por USB.", "Cannot find the Prime P2 on USB."));
     // macOS keeps the device exclusive for a few ms after another handle closes
     // (our own previous run, the GUI, or another p2 process): retry for a moment.
     const deadline = Date.now() + 1500;
@@ -104,7 +105,7 @@ export class P2 {
         return new P2(new HID.HID(info.path));
       } catch (e) {
         if (Date.now() > deadline) {
-          throw new DeviceBusyError(`El pedal está ocupado por otro programa (¿la app P2 Editor u otro p2?): ${(e as Error).message}`);
+          throw new DeviceBusyError(L(`El pedal está ocupado por otro programa (¿la app P-Squared u otro p2?): ${(e as Error).message}`, `The pedal is busy with another program (the P-Squared app or another p2?): ${(e as Error).message}`));
         }
         await new Promise((r) => setTimeout(r, 50)); // lets node-hid finish releasing the old handle
       }
@@ -130,14 +131,14 @@ export class P2 {
   request(cmd: number, payload: number[], reply: number, timeoutMs = 2000): Promise<Buffer> {
     const fileOk = (cmd === 0x61 || cmd === 0x67) && this.fileWriteAllowed;
     if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || fileOk || (writes.has(cmd) && this.armed !== null))) {
-      return Promise.reject(new Error(`Orden ${hex(cmd)} no permitida.`));
+      return Promise.reject(new Error(L(`Orden ${hex(cmd)} no permitida.`, `Command ${hex(cmd)} not allowed.`)));
     }
     const run = () =>
       new Promise<Buffer>((resolve, reject) => {
         const waiter = { reply, resolve: (p: Packet) => (clearTimeout(t), resolve(p.payload)) };
         const t = setTimeout(() => {
           this.waiters.splice(this.waiters.indexOf(waiter), 1);
-          reject(new Error(`Sin respuesta del pedal a la orden ${hex(cmd)}.`));
+          reject(new Error(L(`Sin respuesta del pedal a la orden ${hex(cmd)}.`, `No response from the pedal to command ${hex(cmd)}.`)));
         }, timeoutMs);
         this.waiters.push(waiter);
         const pkt = encodePacket(cmd, payload);
@@ -153,7 +154,7 @@ export class P2 {
   send(cmd: number, payload: number[], settleMs = 150): Promise<Packet[]> {
     const globalsOk = cmd === GLOBALS_WRITE && this.globalsWriteAllowed;
     if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || globalsOk || (writes.has(cmd) && this.armed !== null))) {
-      return Promise.reject(new Error(`Orden ${hex(cmd)} no permitida.`));
+      return Promise.reject(new Error(L(`Orden ${hex(cmd)} no permitida.`, `Command ${hex(cmd)} not allowed.`)));
     }
     const run = () =>
       new Promise<Packet[]>((resolve) => {
@@ -199,10 +200,11 @@ export class P2 {
     const active = (await this.read("globals"))[0];
     if (active !== index) {
       this.armed = null;
-      throw new Error(
-        `El preset activo en el pedal es ${active >= 1 && active <= 80 ? indexToSlot(active) : "#" + active}, no ${indexToSlot(index)}: ` +
-        "selecciónalo en el pedal o repite con --select.",
-      );
+      const now = active >= 1 && active <= 80 ? indexToSlot(active) : "#" + active;
+      throw new Error(L(
+        `El preset activo en el pedal es ${now}, no ${indexToSlot(index)}: selecciónalo en el pedal o repite con --select.`,
+        `The active preset on the pedal is ${now}, not ${indexToSlot(index)}: select it on the pedal or retry with --select.`,
+      ));
     }
   }
 
@@ -213,7 +215,7 @@ export class P2 {
    */
   async writeGlobals(edit: (b: Buffer) => void) {
     const before = await this.read("globals");
-    if (before.length !== 98) throw new Error(`Globales de ${before.length} bytes (se esperaban 98): no me arriesgo a reescribirlos.`);
+    if (before.length !== 98) throw new Error(L(`Globales de ${before.length} bytes (se esperaban 98): no me arriesgo a reescribirlos.`, `Globals of ${before.length} bytes (98 expected): not risking a rewrite.`));
     const want = Buffer.from(before);
     edit(want);
     if (want.equals(before)) return { changed: false, before, after: before };
@@ -222,7 +224,7 @@ export class P2 {
       try {
         const ev = await this.send(GLOBALS_WRITE, [...b], 400);
         const ok = ev.find((e) => e.cmd === 0x14);
-        if (ok && ok.payload[0] !== 1) throw new Error("El pedal rechazó los ajustes globales.");
+        if (ok && ok.payload[0] !== 1) throw new Error(L("El pedal rechazó los ajustes globales.", "The pedal rejected the global settings."));
       } finally {
         this.globalsWriteAllowed = false;
       }
@@ -234,10 +236,14 @@ export class P2 {
       fix[0] = after[0]; // keep whatever preset is active now
       await sendGlobals(fix);
       const fixed = await this.read("globals");
+      const restored = fixed.subarray(1).equals(before.subarray(1));
       throw new Error(
-        "Los ajustes globales no quedaron como se pidió; se han reescrito los originales " +
-        (fixed.subarray(1).equals(before.subarray(1)) ? "(comprobado)." : "¡pero NO coinciden! Revisa los globales.") +
-        ` antes=${before.toString("hex")} pedido=${want.toString("hex")} después=${after.toString("hex")}`,
+        L(
+          "Los ajustes globales no quedaron como se pidió; se han reescrito los originales " +
+            (restored ? "(comprobado)." : "¡pero NO coinciden! Revisa los globales."),
+          "The global settings did not end up as requested; the original values were written back " +
+            (restored ? "(verified)." : "but they do NOT match! Check the global settings."),
+        ) + ` antes=${before.toString("hex")} pedido=${want.toString("hex")} después=${after.toString("hex")}`,
       );
     }
     return { changed: true, before, after };
@@ -248,7 +254,7 @@ export class P2 {
    * rewrites the global settings with a new preset number, and so do we.
    */
   async selectPreset(index: number) {
-    if (!Number.isInteger(index) || index < 1 || index > 80) throw new Error(`Índice ${index} fuera de rango.`);
+    if (!Number.isInteger(index) || index < 1 || index > 80) throw new Error(L(`Índice ${index} fuera de rango.`, `Index ${index} out of range.`));
     return this.writeGlobals((b) => {
       b[0] = index;
     });

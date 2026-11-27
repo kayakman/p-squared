@@ -20,6 +20,12 @@ final class Store {
 
     var selectedPosition: Int?
     var dirty = false
+    /// A preset the user picked while there were unsaved changes (waiting for save/discard).
+    var switchRequest: PresetName?
+    /// The edited preset as it was when the pedal switched to another preset on its own:
+    /// the pedal drops unsaved edits, the app can put them back.
+    var lostEdits: Preset?
+    static weak var current: Store?
     var busy = false
     var connected = false
     var message: String?
@@ -40,6 +46,7 @@ final class Store {
     // MARK: loading
 
     func start() {
+        Store.current = self
         Task { await loadAll() }
         let nc = NotificationCenter.default
         nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -76,7 +83,12 @@ final class Store {
         globals = g
         guard let slot = g.currentPreset else { return }
         let p = try await client.decode(Preset.self, ["get", slot])
-        if p.index != preset?.index { selectedPosition = p.chain.first?.position; dirty = false }
+        if p.index != preset?.index {
+            // Switched away (on the pedal) with unsaved edits: keep them so they can be recovered.
+            if dirty, let old = preset, switchRequest == nil { lostEdits = old }
+            selectedPosition = p.chain.first?.position
+            dirty = false
+        }
         preset = p
         details[p.index] = p
         if selectedModule == nil { selectedPosition = p.chain.first?.position }
@@ -138,6 +150,40 @@ final class Store {
         }
     }
 
+    /// Asks before leaving a preset with unsaved changes.
+    func requestSelect(_ name: PresetName) {
+        if dirty { switchRequest = name } else { Task { await select(name) } }
+    }
+
+    /// `target` is captured when the button is pressed: the alert clears `switchRequest` as it closes.
+    func resolveSwitch(to target: PresetName, save: Bool) async {
+        switchRequest = nil
+        if save {
+            await self.save(name: nil)
+            guard error == nil else { return } // not saved: stay on the edited preset
+        }
+        await select(target)
+    }
+
+    /// Writes the edits the pedal dropped back into their preset and saves it.
+    func recoverLostEdits(_ p: Preset) async {
+        lostEdits = nil
+        await perform(reload: true) {
+            struct M: Encodable { let type: Int; let modelId: Int?; let userFile: String?; let enabled: Bool; let raw: [Int] }
+            struct T: Encodable { let chain: [M] }
+            let chain = p.chain.map { m in
+                m.modelId == 200
+                    ? M(type: m.type, modelId: nil, userFile: m.userFile, enabled: m.enabled, raw: m.raw)
+                    : M(type: m.type, modelId: m.modelId, userFile: nil, enabled: m.enabled, raw: m.raw)
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("p2-recover-\(p.slot).json")
+            try JSONEncoder().encode(T(chain: chain)).write(to: url)
+            _ = try await self.client.run(["apply", p.slot, url.path, "--select", "--save"])
+            self.dirty = false
+            self.message = String(localized: "Cambios de \(p.slot) recuperados y guardados")
+        }
+    }
+
     func select(_ name: PresetName) async {
         await perform(reload: true) {
             _ = try await self.client.run(["select", name.slot])
@@ -196,7 +242,7 @@ final class Store {
             _ = try await self.client.run(args)
             self.dirty = false
             try await self.reloadNames()
-            self.message = "\(p.slot) guardado"
+            self.message = String(localized: "\(p.slot) guardado")
         }
     }
 
@@ -206,7 +252,7 @@ final class Store {
             _ = try await self.client.run(["copy", p.slot, dest.slot])
             try await self.reloadNames()
             self.details[dest.index] = try await self.client.decode(Preset.self, ["get", dest.slot])
-            self.message = "\(p.slot) copiado en \(dest.slot)"
+            self.message = String(localized: "\(p.slot) copiado en \(dest.slot)")
         }
     }
 
@@ -216,7 +262,7 @@ final class Store {
             _ = try await self.client.run(["restore", p.slot, url.path])
             self.dirty = false
             try await self.reloadNames()
-            self.message = "\(p.slot) restaurado desde \(url.lastPathComponent)"
+            self.message = String(localized: "\(p.slot) restaurado desde \(url.lastPathComponent)")
         }
     }
 
@@ -224,8 +270,9 @@ final class Store {
         await perform {
             struct R: Decodable { let file: String; let presets: Int; let missingFileNames: [String] }
             let r = try await self.client.decode(R.self, ["backup"])
-            self.message = "Copia de \(r.presets) presets en \((r.file as NSString).abbreviatingWithTildeInPath)" +
-                (r.missingFileNames.isEmpty ? "" : ". Sin nombre de IR (otro banco activo): \(r.missingFileNames.joined(separator: ", "))")
+            let where_ = (r.file as NSString).abbreviatingWithTildeInPath
+            self.message = String(localized: "Copia de \(r.presets) presets en \(where_)") +
+                (r.missingFileNames.isEmpty ? "" : " " + String(localized: "Sin nombre del IR incrustado: \(r.missingFileNames.joined(separator: ", "))"))
         }
     }
 
@@ -244,7 +291,7 @@ final class Store {
     func downloadFile(kind: String, slot: Int, to url: URL) async {
         await perform {
             _ = try await self.client.run(["file", "get", kind, String(slot), url.path])
-            self.message = "Guardado en \(url.path)"
+            self.message = String(localized: "Guardado en \(url.path)")
         }
     }
 
@@ -253,7 +300,7 @@ final class Store {
             struct R: Decodable { let verified: Bool }
             let r = try await self.client.decode(R.self, ["file", "put", kind, String(slot), url.path, "--name", name])
             try await self.reloadFiles()
-            self.message = r.verified ? "\(name) subido al hueco \(slot) (comprobado)" : "Subido, pero la comprobación no coincide"
+            self.message = r.verified ? String(localized: "\(name) subido al hueco \(slot) (comprobado)") : String(localized: "Subido, pero la comprobación no coincide")
         }
     }
 
@@ -261,7 +308,7 @@ final class Store {
         await perform {
             _ = try await self.client.run(["file", "rename", kind, String(slot), name])
             try await self.reloadFiles()
-            self.message = "Hueco \(slot) renombrado a \(name)"
+            self.message = String(localized: "Hueco \(slot) renombrado a \(name)")
         }
     }
 
@@ -269,7 +316,7 @@ final class Store {
         await perform {
             _ = try await self.client.run(["file", "rm", kind, String(slot)])
             try await self.reloadFiles()
-            self.message = "Hueco \(slot) borrado (queda una copia en backups/auto/files)"
+            self.message = String(localized: "Hueco \(slot) borrado (queda una copia en backups/auto/files)")
         }
     }
 

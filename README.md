@@ -1,6 +1,7 @@
-# p2-editor
+# P-Squared (p2-editor)
 
-Editor nativo (Apple Silicon) para el Mooer Prime P2 por USB, sin la app Prime.
+Editor nativo (Apple Silicon) para el Mooer Prime P2 por USB, sin la app Prime:
+la app **P-Squared** y la CLI `p2`.
 
 ```
 npm install && npm run build
@@ -45,10 +46,10 @@ Estado: fase 2 (lectura y escritura por CLI) completa; falta la interfaz gráfic
 
 Prime Studio y la app Prime tienen que estar cerradas mientras se usa `p2`.
 
-## App para Mac (P2 Editor)
+## App para Mac: P-Squared
 
 ```
-gui/build-app.sh        # compila (arm64) e instala ~/Applications/P2 Editor.app
+gui/build-app.sh        # compila (arm64) e instala ~/Applications/P-Squared.app
 ```
 
 La app usa `p2 serve` por debajo: todo pasa por la misma CLI y sus salvaguardas.
@@ -67,3 +68,10 @@ La app usa `p2 serve` por debajo: todo pasa por la misma CLI y sus salvaguardas.
 - Mientras la app está delante tiene el USB; a los 15 s en segundo plano lo suelta
   para que otro proceso `p2` pueda usar el pedal. Si el preset cambia en el propio
   pedal, la app lo sigue.
+- Idioma: inglés o español según el idioma del sistema (las tablas están en
+  `gui/Resources/*.lproj`). La app pasa su idioma a la CLI (`P2_LANG`), así que los
+  mensajes de error también salen traducidos. La CLI usa `P2_LANG` o el idioma del
+  sistema; por defecto, español.
+- Cambios sin guardar: al cambiar de preset (en la app), al salir, o si se cambia
+  de preset en el propio pedal (que descarta los cambios), la app avisa y ofrece
+  guardar, descartar o recuperar los cambios.

@@ -22,7 +22,7 @@ struct EditorView: View {
                     .textFieldStyle(.plain)
                     .disabled(!writable)
                     .onSubmit { Task { await store.save(name: name) } }
-                if store.dirty { Text("sin guardar").font(.caption).padding(4).background(.orange.opacity(0.3), in: Capsule()) }
+                if store.dirty { Text("sin guardar").font(.caption).padding(4).background(Palette.highlight, in: Capsule()) }
                 Spacer()
                 Menu {
                     Button("Copiar en otro preset…") { showCopy = true }
@@ -33,7 +33,7 @@ struct EditorView: View {
                 Button("Guardar") { Task { await store.save(name: name) } }
                     .keyboardShortcut("s")
                     .buttonStyle(.borderedProminent)
-                    .tint(canSave ? .orange : .gray)
+                    .tint(canSave ? Palette.accent : .gray)
                     .disabled(!canSave)
             }
             if !writable {
@@ -141,7 +141,7 @@ struct ModuleCard: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!writable)
-                .help(module.enabled ? "Apagar" : "Encender")
+                .help(module.enabled ? Text("Apagar") : Text("Encender"))
             }
             Image(systemName: ModuleStyle.symbol(key))
                 .font(.system(size: 26))
@@ -152,41 +152,66 @@ struct ModuleCard: View {
         .padding(8)
         .frame(width: 112, height: 112)
         .background(.quaternary.opacity(module.enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.orange : .clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Palette.accent : .clear, lineWidth: 2))
         .opacity(module.enabled ? 1 : 0.7)
     }
 }
 
 struct AddModuleMenu: View {
     @Environment(Store.self) private var store
+    @State private var open = false
+    @State private var type: Int?
 
     var body: some View {
-        Menu {
-            ForEach(store.catalog?.modules ?? []) { t in
-                Menu(t.name) {
-                    ForEach(t.models, id: \.self) { model in
-                        Button(model) { Task { await store.add(type: t, model: model) } }
-                    }
-                    let files = userFiles(for: t)
-                    if !files.isEmpty {
-                        Divider()
-                        ForEach(files, id: \.slot) { f in
-                            Button("Fichero \(f.slot): \(f.name)") { Task { await store.add(type: t, model: "file:\(f.slot)") } }
-                        }
-                    }
-                }
-            }
-        } label: {
+        Button { open.toggle() } label: {
             VStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 26))
                 Text("Añadir").font(.caption.bold())
             }
             .frame(width: 112, height: 112)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
+        .popover(isPresented: $open, arrowEdge: .bottom) { picker }
+    }
+
+    /// Module types on the left, their models (and user files) on the right.
+    private var picker: some View {
+        let types = store.catalog?.modules ?? []
+        let current = types.first { $0.type == (type ?? types.first?.type) }
+        return HStack(spacing: 0) {
+            List(types, selection: $type) { t in
+                Label(t.name, systemImage: ModuleStyle.symbol(t.key))
+                    .foregroundStyle(ModuleStyle.color(t.key))
+                    .tag(t.type)
+            }
+            .frame(width: 170)
+            Divider()
+            List {
+                if let t = current {
+                    ForEach(t.models, id: \.self) { model in
+                        Button(model) { add(t, model) }.buttonStyle(.plain)
+                    }
+                    let files = userFiles(for: t)
+                    if !files.isEmpty {
+                        Section("IR y capturas") {
+                            ForEach(files, id: \.slot) { f in
+                                Button("Fichero \(f.slot): \(f.name)") { add(t, "file:\(f.slot)") }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(width: 240)
+        }
+        .frame(height: 360)
+        .onAppear { if type == nil { type = types.first?.type } }
+    }
+
+    private func add(_ t: ModuleType, _ model: String) {
+        open = false
+        Task { await store.add(type: t, model: model) }
     }
 
     private func userFiles(for t: ModuleType) -> [UserFile] {

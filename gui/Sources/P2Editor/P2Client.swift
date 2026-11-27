@@ -30,11 +30,15 @@ final class P2Client: @unchecked Sendable {
 
     private func start() throws {
         guard let exe = P2Client.executable() else {
-            throw P2Error(message: "No encuentro el programa p2 (~/.local/bin/p2).")
+            throw P2Error(message: String(localized: "No encuentro el programa p2 (~/.local/bin/p2)."))
         }
         let p = Process()
         p.executableURL = exe
         p.arguments = ["serve"]
+        // CLI messages (errors shown in the app) in the language the app is displayed in.
+        var env = ProcessInfo.processInfo.environment
+        env["P2_LANG"] = Bundle.main.preferredLocalizations.first?.hasPrefix("es") == true ? "es" : "en"
+        p.environment = env
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
@@ -68,7 +72,7 @@ final class P2Client: @unchecked Sendable {
                 let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed])) ?? Data("null".utf8)
                 replies.append((cont, .success(data)))
             } else {
-                replies.append((cont, .failure(P2Error(message: obj["error"] as? String ?? "Error desconocido"))))
+                replies.append((cont, .failure(P2Error(message: obj["error"] as? String ?? String(localized: "Error desconocido")))))
             }
         }
         lock.unlock()
@@ -83,7 +87,7 @@ final class P2Client: @unchecked Sendable {
         stdin = nil
         buffer = Data()
         lock.unlock()
-        for (_, c) in waiting { c.resume(throwing: P2Error(message: "El proceso p2 se cerró.")) }
+        for (_, c) in waiting { c.resume(throwing: P2Error(message: String(localized: "El proceso p2 se cerró."))) }
     }
 
     /// Runs a p2 command (without "p2" and without --json) and returns the JSON of its result.
