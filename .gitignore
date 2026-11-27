@@ -1,0 +1,6 @@
+node_modules/
+dist/
+backups/
+scratch/
+.DS_Store
+.p2-state.json

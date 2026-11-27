@@ -1,0 +1,6 @@
+#!/bin/bash
+# Lanza la CLI compilada con un Node >= 20 (node-hid necesita binarios arm64).
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+NODE="${P2_NODE:-$HOME/.nvm/versions/node/v22.23.4/bin/node}"
+[ -x "$NODE" ] || NODE="$(command -v node)"
+exec "$NODE" "$DIR/dist/cli.js" "$@"
