@@ -1,4 +1,4 @@
-// Framing for the Prime P2 HID protocol. See docs/protocolo.md.
+// Framing for the Prime P2 HID protocol. See docs/protocol.md.
 //
 // Packet:  AA 55 | len (u16 LE) | cmd (u8) | payload | crc (u16 BE)
 // len counts cmd + payload. The CRC covers the two length bytes, cmd and payload.

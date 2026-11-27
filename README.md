@@ -108,7 +108,7 @@ those. `p2 lock` / `p2 unlock` change the list, and so does the lock icon in the
 
 The pedal speaks a small packet protocol (`AA 55`, length, command, payload,
 CRC-16) over USB HID or a Bluetooth LE serial channel. It is documented in
-[docs/protocolo.md](docs/protocolo.md) (in Spanish). The CLI only sends commands
+[docs/protocol.md](docs/protocol.md). The CLI only sends commands
 from an explicit allow-list. The app talks to `p2 serve` (one JSON request per
 line), so both share the same checks.
 
