@@ -31,6 +31,12 @@ Bluetooth, without the Prime app. It has two parts:
   mono/stereo. The drum machine has 56 grooves and 4 metronomes, with tempo, tap
   tempo and volume. The looper has record/dub, play, stop, undo, clear, song
   slots and drum sync.
+
+  ![Mixer](docs/screenshots/mixer.png)
+
+  | Drum machine | Looper |
+  |---|---|
+  | ![Drum machine](docs/screenshots/drum-machine.png) | ![Looper](docs/screenshots/looper.png) |
 - **Global settings.** Cabsim, Global EQ, input gain and the EFX section
   (compressor, EQ, reverb).
 - **Safe by design.** Optional per-preset locks, unsaved-change prompts (also

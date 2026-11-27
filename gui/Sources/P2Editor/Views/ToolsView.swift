@@ -264,6 +264,8 @@ struct DrumPanel: View {
                 .controlSize(.large)
                 .buttonStyle(.bordered)
             }
+            Text("Los ritmos 57 a 60 son metrónomos. En el pedal: B+C a la vez entra en modo Drummer & Looper; D arranca y para, C marca el tempo.")
+                .font(.caption).foregroundStyle(.secondary).frame(width: 520)
             Form {
                 Picker("Ritmo", selection: Binding(get: { pattern }, set: { i in Task { await store.setGlobal("drum pattern", String(i + 1)) } })) {
                     ForEach(Array(patterns.enumerated()), id: \.0) { i, name in
@@ -283,8 +285,6 @@ struct DrumPanel: View {
             }
             .formStyle(.grouped)
             .frame(width: 520)
-            Text("Los ritmos 57 a 60 son metrónomos. En el pedal: B+C a la vez entra en modo Drummer & Looper; D arranca y para, C marca el tempo.")
-                .font(.caption).foregroundStyle(.secondary).frame(width: 520)
         }
         .padding(.top, 20)
     }
@@ -320,6 +320,8 @@ struct LooperPanel: View {
                 }
                 .buttonStyle(.bordered)
             }
+            Text("Hasta 8 minutos por loop y 10 canciones. En el pedal (modo Drummer & Looper): A graba, reproduce y dobla; B para y, mantenido, borra.")
+                .font(.caption).foregroundStyle(.secondary).frame(width: 520)
             if let a = store.looperAction {
                 Text("Última orden: \(actionName(a))").font(.caption).foregroundStyle(.secondary)
             }
@@ -340,8 +342,6 @@ struct LooperPanel: View {
             }
             .formStyle(.grouped)
             .frame(width: 520)
-            Text("Hasta 8 minutos por loop y 10 canciones. En el pedal (modo Drummer & Looper): A graba, reproduce y dobla; B para y, mantenido, borra.")
-                .font(.caption).foregroundStyle(.secondary).frame(width: 520)
         }
         .padding(.top, 20)
         .task { await store.reloadSongs() }
