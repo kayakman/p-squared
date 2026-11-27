@@ -26,7 +26,7 @@ struct ContentView: View {
                             Label("Sin pedal", systemImage: "cable.connector")
                         }
                     } description: {
-                        if !store.busy { Text("Conecta el Prime P2 por USB y cierra Prime Studio y la app Prime.") }
+                        if !store.busy { Text("Conecta el Prime P2 por USB o enciéndelo cerca del Mac (Bluetooth), y cierra Prime Studio y la app Prime.") }
                     } actions: {
                         Button("Reintentar") { Task { await store.loadAll() } }
                     }
@@ -76,7 +76,8 @@ struct ContentView: View {
     private var subtitle: String {
         let off = String(localized: "desconectado")
         guard let info = store.info else { return store.connected ? "" : off }
-        return "\(info.device) · \(info.version)" + (store.connected ? "" : " · " + off)
+        let link = info.transport == "ble" ? "Bluetooth" : "USB"
+        return "\(info.device) · \(info.version) · \(link)" + (store.connected ? "" : " · " + off)
     }
 }
 

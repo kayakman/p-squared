@@ -9,7 +9,14 @@ ln -s "$PWD/bin/p2" ~/.local/bin/p2
 p2 list
 p2 get 19A --json
 npm test                                # pruebas con un pedal simulado
+ble/install.sh                          # puente Bluetooth (opcional): ~/.local/lib/p2/p2-ble
 ```
+
+Conexión: por USB si el pedal está enchufado; si no, por Bluetooth (si está
+instalado `p2-ble`). Se fuerza con `--usb` / `--ble` o `P2_TRANSPORT=usb|ble|auto`.
+Por Bluetooth todo funciona igual, pero más despacio (~1 s por orden, ~10 s para
+leer los 80 presets). La primera vez macOS pide permiso de Bluetooth para `p2-ble`,
+y el pedal no debe estar conectado a la app Prime a la vez.
 
 Lectura: `info`, `list`, `get <preset>`, `globals`, `files`, `backup`.
 Cambio de preset activo: `select <preset>`.

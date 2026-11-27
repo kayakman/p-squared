@@ -1,6 +1,7 @@
 import HID from "node-hid";
 import { L } from "./i18n.js";
 import { execFileSync } from "node:child_process";
+import { BleTransport, bleAvailable } from "./ble.js";
 import { assertFileWritable, assertWritable } from "./config.js";
 import { indexToSlot } from "./preset.js";
 import { encodePacket, Packet, PacketReader, toReports } from "./protocol.js";
@@ -82,7 +83,7 @@ export class P2 {
   private globalsWriteAllowed = false;
   private fileWriteAllowed = false;
 
-  constructor(hid: Transport) {
+  constructor(hid: Transport, readonly transport: "usb" | "ble" | "test" = "test") {
     this.hid = hid;
     this.hid.on("data", (d: Buffer) => this.onData(d));
     this.hid.on("error", () => {});
@@ -95,14 +96,20 @@ export class P2 {
         L(`Cierra ${apps.join(" y ")} antes de usar p2: comparten la conexión USB con el pedal.`, `Quit ${apps.join(" and ")} before using p2: they share the USB connection with the pedal.`),
       );
     }
+    // Transport: $P2_TRANSPORT = usb | ble | auto (default: USB when plugged in, else Bluetooth).
+    const mode = (process.env.P2_TRANSPORT ?? "auto").toLowerCase();
+    if (mode === "ble") return new P2(await BleTransport.connect(), "ble");
     const info = HID.devices().find((d) => d.vendorId === VENDOR_ID && d.productId === PRODUCT_ID);
-    if (!info?.path) throw new Error(L("No encuentro el Prime P2 por USB.", "Cannot find the Prime P2 on USB."));
+    if (!info?.path) {
+      if (mode === "auto" && bleAvailable()) return new P2(await BleTransport.connect(), "ble");
+      throw new Error(L("No encuentro el Prime P2 por USB.", "Cannot find the Prime P2 on USB."));
+    }
     // macOS keeps the device exclusive for a few ms after another handle closes
     // (our own previous run, the GUI, or another p2 process): retry for a moment.
     const deadline = Date.now() + 1500;
     for (;;) {
       try {
-        return new P2(new HID.HID(info.path));
+        return new P2(new HID.HID(info.path), "usb");
       } catch (e) {
         if (Date.now() > deadline) {
           throw new DeviceBusyError(L(`El pedal está ocupado por otro programa (¿la app P-Squared u otro p2?): ${(e as Error).message}`, `The pedal is busy with another program (the P-Squared app or another p2?): ${(e as Error).message}`));

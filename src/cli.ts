@@ -68,6 +68,8 @@ Opciones:
   --hex      Con get: añade la respuesta cruda del pedal
   --save     Con las órdenes de edición: guarda el preset después del cambio
   --select   Con las órdenes de edición: si el preset no es el activo, lo selecciona antes
+  --ble / --usb   Fuerza Bluetooth o USB (por defecto: USB si está enchufado; si no, Bluetooth).
+                  También con la variable P2_TRANSPORT=usb|ble|auto.
   --debug    Muestra las tramas USB por stderr
 `;
 
@@ -102,6 +104,8 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
           `Ficheros protegidos: ${cfg.files.protected.join(", ") || "ninguno"}\n` +
           `Ficheros escribibles: ${cfg.files.writable ? cfg.files.writable.join(", ") : "todos los no protegidos"}`);
   }
+  if (flags.has("--ble")) process.env.P2_TRANSPORT = "ble";
+  if (flags.has("--usb")) process.env.P2_TRANSPORT = "usb";
   const p2 = shared ? await shared() : await P2.open();
   p2.debug = flags.has("--debug");
   autoSelect = flags.has("--select");
@@ -109,8 +113,8 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
     switch (cmd) {
       case "info": {
         const info = decodeDeviceInfo(await p2.read("deviceInfo"));
-        print(json, info, () =>
-          `${info.device} · firmware ${info.version} (${info.firmwareType}, ${info.mode})\n` +
+        print(json, { ...info, transport: p2.transport }, () =>
+          `${info.device} · firmware ${info.version} (${info.firmwareType}, ${info.mode}) · ${p2.transport === "ble" ? "Bluetooth" : "USB"}\n` +
           `${info.presets} presets · ${info.girSlots} huecos GIR · ${info.gnrSlots} huecos GNR`);
         break;
       }

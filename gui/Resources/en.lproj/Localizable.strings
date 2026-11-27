@@ -1,7 +1,7 @@
 /* P2 Editor — English. Keys are the Spanish source strings. */
 "Conectando con el pedal…" = "Connecting to the pedal…";
 "Sin pedal" = "No pedal";
-"Conecta el Prime P2 por USB y cierra Prime Studio y la app Prime." = "Connect the Prime P2 over USB and quit Prime Studio and the Prime app.";
+"Conecta el Prime P2 por USB o enciéndelo cerca del Mac (Bluetooth), y cierra Prime Studio y la app Prime." = "Connect the Prime P2 over USB or switch it on near the Mac (Bluetooth), and quit Prime Studio and the Prime app.";
 "Reintentar" = "Retry";
 "IR y capturas" = "IRs & captures";
 "Ajustes globales" = "Global settings";

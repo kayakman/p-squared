@@ -168,4 +168,5 @@ struct DeviceInfo: Decodable {
     let device: String
     let version: String
     let firmwareType: String
+    let transport: String? // "usb" or "ble"
 }
