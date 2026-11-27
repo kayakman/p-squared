@@ -1,6 +1,6 @@
 import HID from "node-hid";
 import { execFileSync } from "node:child_process";
-import { assertWritable } from "./config.js";
+import { assertFileWritable, assertWritable } from "./config.js";
 import { indexToSlot } from "./preset.js";
 import { encodePacket, Packet, PacketReader, toReports } from "./protocol.js";
 
@@ -19,6 +19,8 @@ export const READ_COMMANDS: Record<string, { cmd: number; reply: number }> = {
   fxTypes: { cmd: 0x2b, reply: 0x2c }, // 43 -> 44
   fileInfo: { cmd: 0x65, reply: 0x66 }, // 101 -> 102
   module: { cmd: 0x23, reply: 0x24 }, // 35 -> 36, one module of the active preset
+  fileRead: { cmd: 0x63, reply: 0x64 }, // 99 -> 100, one frame of a user file (IR/GNR)
+  deviceBackup: { cmd: 0xa3, reply: 0xa4 }, // 163 -> 164, one frame of the pedal's full backup
 };
 
 // Writes edit the *active* preset (and `save` stores it). They are refused
@@ -36,7 +38,7 @@ const GLOBALS_WRITE = 0x13;
 
 // Never sent, whatever the caller asks: firmware/boot, delete, reset, restore.
 export const FORBIDDEN_COMMANDS = new Set([
-  0x03, 0x07, 0x2a, 0x37, 0x3c, 0x3d, 0x43, 0x61, 0x67, 0x9d, 0xa1, 0xa3, 0xa5, 0xad, 0xc1,
+  0x03, 0x07, 0x2a, 0x37, 0x3c, 0x3d, 0x43, 0x9d, 0xa1, 0xa5, 0xad, 0xc1,
 ]);
 
 const allowed = new Set<number>(Object.values(READ_COMMANDS).map((c) => c.cmd));
@@ -77,6 +79,7 @@ export class P2 {
   debug = false;
   private armed: number | null = null;
   private globalsWriteAllowed = false;
+  private fileWriteAllowed = false;
 
   constructor(hid: Transport) {
     this.hid = hid;
@@ -84,7 +87,7 @@ export class P2 {
     this.hid.on("error", () => {});
   }
 
-  static open(): P2 {
+  static async open(): Promise<P2> {
     const apps = conflictingApps();
     if (apps.length) {
       throw new DeviceBusyError(
@@ -93,7 +96,19 @@ export class P2 {
     }
     const info = HID.devices().find((d) => d.vendorId === VENDOR_ID && d.productId === PRODUCT_ID);
     if (!info?.path) throw new Error("No encuentro el Prime P2 por USB.");
-    return new P2(new HID.HID(info.path));
+    // macOS keeps the device exclusive for a few ms after another handle closes
+    // (our own previous run, the GUI, or another p2 process): retry for a moment.
+    const deadline = Date.now() + 1500;
+    for (;;) {
+      try {
+        return new P2(new HID.HID(info.path));
+      } catch (e) {
+        if (Date.now() > deadline) {
+          throw new DeviceBusyError(`El pedal está ocupado por otro programa (¿la app P2 Editor u otro p2?): ${(e as Error).message}`);
+        }
+        await new Promise((r) => setTimeout(r, 50)); // lets node-hid finish releasing the old handle
+      }
+    }
   }
 
   close() {
@@ -113,7 +128,8 @@ export class P2 {
 
   /** Sends a whitelisted command and waits for its reply. Requests are serialized. */
   request(cmd: number, payload: number[], reply: number, timeoutMs = 2000): Promise<Buffer> {
-    if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || (writes.has(cmd) && this.armed !== null))) {
+    const fileOk = (cmd === 0x61 || cmd === 0x67) && this.fileWriteAllowed;
+    if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || fileOk || (writes.has(cmd) && this.armed !== null))) {
       return Promise.reject(new Error(`Orden ${hex(cmd)} no permitida.`));
     }
     const run = () =>
@@ -166,6 +182,16 @@ export class P2 {
   armSaveAs(index: number) {
     assertWritable(index);
     this.armed = index;
+  }
+
+  /** Allows uploading/deleting (0x61/0x67) in one user file slot, if the configuration permits it. */
+  armFileWrite(kind: string, slot: number) {
+    assertFileWritable(kind, slot);
+    this.fileWriteAllowed = true;
+  }
+
+  disarmFileWrite() {
+    this.fileWriteAllowed = false;
   }
 
   /** The pedal applies edits to whatever preset is active: check before every write. */

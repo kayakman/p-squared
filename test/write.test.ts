@@ -143,3 +143,43 @@ test("globales: escalas y escritura verificada", async () => {
   await p2.writeGlobals((b) => setGlobal(b, reverb, 33));
   assert.equal(fake.globals.readUInt16LE(68), 33);
 });
+
+import { deleteFile, downloadFile, listFiles, uploadFile, wavToIr } from "../src/files.ts";
+
+test("ficheros: subir, bajar, borrar y protección por configuración", async () => {
+  const cfg = path.join(tmp, "cfg-files.json");
+  fs.writeFileSync(cfg, JSON.stringify({ files: { writable: ["gir:9", "gir:10"] } }));
+  process.env.P2_CONFIG = cfg;
+  try {
+    const { fake, p2 } = setup();
+    const data = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
+    await uploadFile(p2, "gir", 9, "Test IR", data);
+    const back = await downloadFile(p2, "gir", 9);
+    assert.equal(back.name, "Test IR");
+    assert.ok(back.data.equals(data));
+    assert.equal((await listFiles(p2, "gir")).find((f) => f.slot === 9)?.used, true);
+    await deleteFile(p2, "gir", 9);
+    assert.equal(fake.files.has("1:9"), false);
+    await assert.rejects(uploadFile(p2, "gir", 3, "X", data), /files.writable/);
+    await assert.rejects(deleteFile(p2, "gir", 1), /files.writable/);
+    assert.equal(fake.files.get("1:1")?.name, "IR 1");
+    await assert.rejects(downloadFile(p2, "gir", 10), /vacío/);
+  } finally {
+    process.env.P2_CONFIG = noConfig;
+  }
+});
+
+test("WAV a IR: 1024 muestras float32 a 44,1 kHz", () => {
+  const rate = 48000, n = 4800;
+  const wav = Buffer.alloc(44 + n * 2);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write("WAVE", 8);
+  wav.write("fmt ", 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 1000 * i) / rate) * 16000), 44 + i * 2);
+  const ir = wavToIr(wav);
+  assert.equal(ir.length, 4096);
+  // A 1 kHz sine keeps its frequency after resampling: sample 11 at 44.1 kHz ≈ sin(2π·1000·11/44100).
+  const expected = Math.sin((2 * Math.PI * 1000 * 11) / 44100) * (16000 / 32768);
+  assert.ok(Math.abs(ir.readFloatLE(11 * 4) - expected) < 0.01, `${ir.readFloatLE(44)} vs ${expected}`);
+});

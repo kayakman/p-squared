@@ -14,7 +14,8 @@ Lectura: `info`, `list`, `get <preset>`, `globals`, `files`, `backup`.
 Cambio de preset activo: `select <preset>`.
 Edición: `set`, `on`, `off`, `model`, `add`, `rm`, `move`, `apply`, `save`, `copy`,
 `restore` (ver `p2 help`; `--select` activa el preset antes de editar).
-Ajustes globales: `global <ajuste> <valor>` (Cabsim, Global EQ, Input Gain, EFX). Los presets se
+Ajustes globales: `global <ajuste> <valor>` (Cabsim, Global EQ, Input Gain, EFX).
+IR y capturas: `files`, `file get|put|rename|rm`, `backup --files`, `device-backup`. Los presets se
 nombran como en el pedal: banco 0–19 y letra A–D (`10D`), o por índice (`#44`).
 
 ```
@@ -31,13 +32,38 @@ puede escribir en cualquier banco. Protección opcional en
 `~/.config/p2-editor/config.json` (`p2 config` la muestra):
 
 ```json
-{ "protected": ["19A", "19B", "19C", "19D"], "writable": ["10D"] }
+{ "protected": ["19A", "19B", "19C", "19D"], "writable": ["10D"],
+  "files": { "writable": ["gir:9", "gir:10"] } }
 ```
 
-`protected`: nunca se escriben. `writable` (opcional): si está, solo esos. Durante
+`protected`: nunca se escriben. `writable` (opcional): si está, solo esos. `files`
+hace lo mismo con los huecos de IR/GNR (`gir:1`…`entire:10`). Durante
 el desarrollo ese fichero protege 19A–19D y limita las pruebas al 10D; al terminar
 basta con borrarlo. Cada escritura deja una instantánea en `backups/auto/`.
 
 Estado: fase 2 (lectura y escritura por CLI) completa; falta la interfaz gráfica. El protocolo está en [docs/protocolo.md](docs/protocolo.md).
 
 Prime Studio y la app Prime tienen que estar cerradas mientras se usa `p2`.
+
+## App para Mac (P2 Editor)
+
+```
+gui/build-app.sh        # compila (arm64) e instala ~/Applications/P2 Editor.app
+```
+
+La app usa `p2 serve` por debajo: todo pasa por la misma CLI y sus salvaguardas.
+
+- Barra lateral: los 80 presets por bancos. **Pulsar un preset lo selecciona en el
+  pedal** (igual que la app Prime); el candado indica que la configuración no
+  permite escribirlo.
+- Cadena: bloques con encendido; arrastrar un bloque sobre otro lo mueve; "+"
+  añade módulos (modelos e IR/GNR de usuario).
+- Editor del módulo: modelo, encendido, quitar y deslizadores en las unidades del
+  pedal; los cambios se oyen al momento y se guardan con Guardar (⌘S).
+- Buscador: por nombre, banco o contenido (`plx`, `ampli mark`, `filtro`, `svt810`…).
+- Menú "…": copiar en otro preset y restaurar desde una copia. Barra de
+  herramientas: IR y capturas (bajar, subir, renombrar, borrar), ajustes globales,
+  copia de seguridad y releer.
+- Mientras la app está delante tiene el USB; a los 15 s en segundo plano lo suelta
+  para que otro proceso `p2` pueda usar el pedal. Si el preset cambia en el propio
+  pedal, la app lo sigue.

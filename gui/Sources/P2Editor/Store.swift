@@ -1,0 +1,309 @@
+import AppKit
+import Foundation
+import Observation
+
+/// App state. Every change goes through the p2 CLI (serve mode) and is read back from the pedal.
+@MainActor
+@Observable
+final class Store {
+    let client = P2Client()
+
+    var catalog: Catalog?
+    var config: WriteConfig?
+    var names: [PresetName] = []
+    var preset: Preset?
+    /// Contents of every preset, for searching inside them.
+    var details: [Int: Preset] = [:]
+    var globals: Globals?
+    var files: [String: [UserFile]] = [:]
+    var info: DeviceInfo?
+
+    var selectedPosition: Int?
+    var dirty = false
+    var busy = false
+    var connected = false
+    var message: String?
+    var error: String?
+
+    private var pollTask: Task<Void, Never>?
+    private var releaseTask: Task<Void, Never>?
+
+    var canWriteCurrent: Bool {
+        guard let p = preset, let c = config else { return false }
+        return c.canWrite(p.slot)
+    }
+
+    var selectedModule: Module? {
+        preset?.chain.first { $0.position == selectedPosition }
+    }
+
+    // MARK: loading
+
+    func start() {
+        Task { await loadAll() }
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.becameActive() }
+        }
+        nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.resignedActive() }
+        }
+        startPolling()
+    }
+
+    func loadAll() async {
+        await perform(quiet: true) {
+            if self.catalog == nil { self.catalog = try await self.client.decode(Catalog.self, ["catalog"]) }
+            self.config = try await self.client.decode(WriteConfig.self, ["config"])
+            self.info = try await self.client.decode(DeviceInfo.self, ["info"])
+            self.names = try await self.client.decode([PresetName].self, ["list"])
+            self.files = try await self.client.decode([String: [UserFile]].self, ["files"])
+            try await self.reloadActive()
+            self.connected = true
+        }
+        await loadDetails()
+    }
+
+    func loadDetails() async {
+        guard let all = try? await client.decode([Preset].self, ["dump"]) else { return }
+        details = Dictionary(uniqueKeysWithValues: all.map { ($0.index, $0) })
+        if let p = preset { details[p.index] = p }
+    }
+
+    /// Reads the active preset from the pedal (the editor always shows the active preset).
+    func reloadActive() async throws {
+        let g = try await client.decode(Globals.self, ["globals"])
+        globals = g
+        guard let slot = g.currentPreset else { return }
+        let p = try await client.decode(Preset.self, ["get", slot])
+        if p.index != preset?.index { selectedPosition = p.chain.first?.position; dirty = false }
+        preset = p
+        details[p.index] = p
+        if selectedModule == nil { selectedPosition = p.chain.first?.position }
+    }
+
+    private func reloadNames() async throws {
+        names = try await client.decode([PresetName].self, ["list"])
+    }
+
+    // MARK: pedal following and USB release
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, NSApplication.shared.isActive, !self.busy, self.paramInFlight == false else { continue }
+                // The preset may have been changed on the pedal itself.
+                if let g = try? await self.client.decode(Globals.self, ["globals"]) {
+                    self.globals = g
+                    self.connected = true
+                    if g.currentIndex != self.preset?.index { try? await self.reloadActive() }
+                } else {
+                    self.connected = false
+                }
+            }
+        }
+    }
+
+    private func becameActive() {
+        releaseTask?.cancel()
+        Task { try? await reloadActive() }
+    }
+
+    /// When the app is in the background for a while, let go of the USB device
+    /// so another p2 process can talk to the pedal.
+    private func resignedActive() {
+        releaseTask?.cancel()
+        releaseTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, !Task.isCancelled, !NSApplication.shared.isActive else { return }
+            await self.client.releaseDevice()
+        }
+    }
+
+    // MARK: actions
+
+    /// Runs an operation showing progress and errors; reloads the active preset afterwards.
+    func perform(quiet: Bool = false, reload: Bool = false, _ op: @escaping () async throws -> Void) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await op()
+            if reload { try await reloadActive() }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+            if !quiet { try? await reloadActive() }
+        }
+    }
+
+    func select(_ name: PresetName) async {
+        await perform(reload: true) {
+            _ = try await self.client.run(["select", name.slot])
+            self.dirty = false
+        }
+    }
+
+    func setEnabled(_ m: Module, _ on: Bool) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run([on ? "on" : "off", p.slot, String(m.position)])
+            self.dirty = true
+        }
+    }
+
+    func setModel(_ m: Module, _ model: String) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["model", p.slot, String(m.position), model])
+            self.dirty = true
+        }
+    }
+
+    func add(type: ModuleType, model: String) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["add", p.slot, type.key, model])
+            self.dirty = true
+            self.selectedPosition = p.chain.count + 1
+        }
+    }
+
+    func remove(_ m: Module) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["rm", p.slot, String(m.position)])
+            self.dirty = true
+            self.selectedPosition = max(1, m.position - 1)
+        }
+    }
+
+    func move(position: Int, to: Int) async {
+        guard let p = preset, position != to else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["move", p.slot, String(position), String(to)])
+            self.dirty = true
+            self.selectedPosition = to
+        }
+    }
+
+    func save(name: String?) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            var args = ["save", p.slot]
+            if let n = name, n != p.name { args += ["--name", n] }
+            _ = try await self.client.run(args)
+            self.dirty = false
+            try await self.reloadNames()
+            self.message = "\(p.slot) guardado"
+        }
+    }
+
+    func copy(to dest: PresetName) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["copy", p.slot, dest.slot])
+            try await self.reloadNames()
+            self.details[dest.index] = try await self.client.decode(Preset.self, ["get", dest.slot])
+            self.message = "\(p.slot) copiado en \(dest.slot)"
+        }
+    }
+
+    func restore(from url: URL) async {
+        guard let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["restore", p.slot, url.path])
+            self.dirty = false
+            try await self.reloadNames()
+            self.message = "\(p.slot) restaurado desde \(url.lastPathComponent)"
+        }
+    }
+
+    func backup() async {
+        await perform {
+            struct R: Decodable { let file: String; let presets: Int; let missingFileNames: [String] }
+            let r = try await self.client.decode(R.self, ["backup"])
+            self.message = "Copia de \(r.presets) presets en \((r.file as NSString).abbreviatingWithTildeInPath)" +
+                (r.missingFileNames.isEmpty ? "" : ". Sin nombre de IR (otro banco activo): \(r.missingFileNames.joined(separator: ", "))")
+        }
+    }
+
+    // MARK: user files (IR / GNR)
+
+    /// CLI kind → key in the `p2 files` result.
+    static let fileKinds: [(kind: String, listKey: String, label: String)] = [
+        ("gir", "gir", "IR (GIR)"), ("drive", "gnrDrive", "GNR Drive"),
+        ("preamp", "gnrPreamp", "GNR Pre-Amp"), ("entire", "gnrEntire", "GNR Entire"),
+    ]
+
+    func reloadFiles() async throws {
+        files = try await client.decode([String: [UserFile]].self, ["files"])
+    }
+
+    func downloadFile(kind: String, slot: Int, to url: URL) async {
+        await perform {
+            _ = try await self.client.run(["file", "get", kind, String(slot), url.path])
+            self.message = "Guardado en \(url.path)"
+        }
+    }
+
+    func uploadFile(kind: String, slot: Int, from url: URL, name: String) async {
+        await perform {
+            struct R: Decodable { let verified: Bool }
+            let r = try await self.client.decode(R.self, ["file", "put", kind, String(slot), url.path, "--name", name])
+            try await self.reloadFiles()
+            self.message = r.verified ? "\(name) subido al hueco \(slot) (comprobado)" : "Subido, pero la comprobación no coincide"
+        }
+    }
+
+    func renameFile(kind: String, slot: Int, to name: String) async {
+        await perform {
+            _ = try await self.client.run(["file", "rename", kind, String(slot), name])
+            try await self.reloadFiles()
+            self.message = "Hueco \(slot) renombrado a \(name)"
+        }
+    }
+
+    func deleteFile(kind: String, slot: Int) async {
+        await perform {
+            _ = try await self.client.run(["file", "rm", kind, String(slot)])
+            try await self.reloadFiles()
+            self.message = "Hueco \(slot) borrado (queda una copia en backups/auto/files)"
+        }
+    }
+
+    func setGlobal(_ key: String, _ value: String) async {
+        await perform {
+            _ = try await self.client.run(["global"] + key.split(separator: " ").map(String.init) + [value])
+            self.globals = try await self.client.decode(Globals.self, ["globals"])
+        }
+    }
+
+    // MARK: parameters (coalesced while a slider moves)
+
+    private var pendingParams: [String: (position: Int, name: String, value: String)] = [:]
+    private(set) var paramInFlight = false
+
+    /// Queues a parameter change; only the latest value per parameter is sent.
+    func setParam(_ m: Module, _ name: String, _ value: String) {
+        guard let p = preset else { return }
+        pendingParams["\(m.position)/\(name)"] = (m.position, name, value)
+        guard !paramInFlight else { return }
+        paramInFlight = true
+        Task {
+            while let (key, change) = pendingParams.first {
+                pendingParams.removeValue(forKey: key)
+                do {
+                    _ = try await client.run(["set", p.slot, String(change.position), change.name, change.value])
+                    dirty = true
+                    error = nil
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+            paramInFlight = false
+            try? await reloadActive()
+        }
+    }
+}

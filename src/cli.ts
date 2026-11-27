@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canWrite, loadConfig } from "./config.js";
-import { decodeGlobals, findGlobal, GLOBAL_DEFS, rawGlobal, setGlobal, shownValue } from "./globals.js";
+import { cleanName, deleteFile, deviceBackup, downloadFile, FILE_KINDS, fileKind, listFiles, uploadFile, wavToIr } from "./files.js";
+import { decodeGlobals, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, rawGlobal, setGlobal, shownValue } from "./globals.js";
 import { DeviceBusyError, P2 } from "./device.js";
-import { USER_FILE_TYPE } from "./models.js";
+import { MODULE_TYPES, USER_FILE_TYPE } from "./models.js";
+import { PARAMS, paramDefs } from "./params.js";
 import {
   addModule, applyPreset, copyPreset, moveModule, removeModule, restorePreset, savePreset, setEnabled, setModel, setParam,
 } from "./write.js";
@@ -19,13 +21,21 @@ Uso:
   p2 info                      Aparato, firmware y capacidad
   p2 list [--json]             Nombres de los 80 presets (bancos 0-19, A-D)
   p2 get <preset> [--json]     Cadena de efectos de un preset (p. ej. 19A, o #77)
+  p2 dump [--json]             Cadena de los 80 presets
   p2 globals [--json]          Ajustes globales (cabsim, Global EQ, input gain, EFX) y preset activo
   p2 global <ajuste> <valor>   Cambia un ajuste global: p2 global geq 100 -1.5 · p2 global gain 0.5
                                p2 global cabsim off · p2 global reverb mix 30 (lista: p2 globals)
   p2 files [--json]            Ficheros de usuario en el pedal (GIR, GNR)
-  p2 backup [carpeta]          Copia de los 80 presets a JSON (por defecto backups/<fecha>)
+  p2 file get <tipo> <hueco> [destino]          Baja un IR/GNR (tipo: gir, drive, preamp, entire)
+  p2 file put <tipo> <hueco> <fichero> [--name N]   Sube un .wav/.gir (IR) o .gnr al hueco
+  p2 file rename <tipo> <hueco> <nombre>        Cambia el nombre (lo baja, borra y vuelve a subir)
+  p2 file rm <tipo> <hueco>                     Borra el fichero (antes guarda una copia)
+  p2 device-backup [destino]   Copia completa del propio pedal (como el Backup de Prime Studio)
+  p2 backup [carpeta] [--files]   Copia de los 80 presets a JSON (con --files, también los IR/GNR)
   p2 select <preset>           Cambia el preset activo del pedal (descarta cambios sin guardar)
   p2 config                    Muestra qué presets están protegidos contra escritura
+  p2 catalog                   Módulos, modelos y escalas de parámetros en JSON
+  p2 serve                     Modo servidor JSON por líneas (lo usa la interfaz gráfica)
 
 Edición (actúa sobre el preset activo del pedal: selecciónalo o usa --select):
   p2 set <preset> <módulo> <parámetro> <valor> [--save]
@@ -62,7 +72,9 @@ Opciones:
 
 const VALUE_OPTIONS = new Set(["--name"]);
 
-async function main(argv: string[]) {
+let out = (s: string) => void process.stdout.write(s);
+
+async function main(argv: string[], shared?: () => Promise<P2>) {
   const flags = new Set<string>();
   const options: Record<string, string> = {};
   const args: string[] = [];
@@ -77,16 +89,19 @@ async function main(argv: string[]) {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === "help" || flags.has("--help")) return void process.stdout.write(HELP);
 
+  if (cmd === "catalog") return print(true, catalog(), () => "");
   if (cmd === "config") {
     const cfg = loadConfig();
     const slots = (l: number[]) => l.map(indexToSlot).join(", ");
-    return print(json, { file: cfg.file, exists: cfg.exists, protected: cfg.protected.map(indexToSlot), writable: cfg.writable?.map(indexToSlot) ?? null }, () =>
+    return print(json, { file: cfg.file, exists: cfg.exists, protected: cfg.protected.map(indexToSlot), writable: cfg.writable?.map(indexToSlot) ?? null, files: cfg.files }, () =>
       !cfg.exists
-        ? `Sin fichero de configuración (${cfg.file}): se puede escribir en cualquier preset.`
-        : `${cfg.file}\nProtegidos: ${slots(cfg.protected) || "ninguno"}\n` +
-          `Escribibles: ${cfg.writable ? slots(cfg.writable) : "todos los no protegidos"}`);
+        ? `Sin fichero de configuración (${cfg.file}): se puede escribir en cualquier preset y hueco de IR/GNR.`
+        : `${cfg.file}\nPresets protegidos: ${slots(cfg.protected) || "ninguno"}\n` +
+          `Presets escribibles: ${cfg.writable ? slots(cfg.writable) : "todos los no protegidos"}\n` +
+          `Ficheros protegidos: ${cfg.files.protected.join(", ") || "ninguno"}\n` +
+          `Ficheros escribibles: ${cfg.files.writable ? cfg.files.writable.join(", ") : "todos los no protegidos"}`);
   }
-  const p2 = P2.open();
+  const p2 = shared ? await shared() : await P2.open();
   p2.debug = flags.has("--debug");
   autoSelect = flags.has("--select");
   try {
@@ -120,6 +135,12 @@ async function main(argv: string[]) {
         const preset = await nameUserSlots(p2, decodePreset(buf));
         const out = flags.has("--hex") ? { ...preset, hex: buf.toString("hex") } : preset;
         print(json, out, () => formatPreset(preset));
+        break;
+      }
+      case "dump": {
+        const presets: Preset[] = [];
+        for (let i = 1; i <= PRESET_COUNT; i++) presets.push(decodePreset(await p2.read("presetParams", [i])));
+        print(json, presets, () => presets.map(formatPreset).join("\n\n"));
         break;
       }
       case "globals": {
@@ -166,6 +187,81 @@ async function main(argv: string[]) {
           r.changed ? `Preset activo: ${indexToSlot(index)} ${names[0]?.name ?? ""}` : `${indexToSlot(index)} ya era el preset activo`);
         break;
       }
+      case "file": {
+        const [sub, kind, slotText, a3] = rest;
+        const slot = Number(slotText);
+        const usage = "Uso: p2 file get|put|rm|rename <gir|drive|preamp|entire> <hueco 1-10> [...]";
+        if (!sub || !kind || !slotText) throw new Error(usage);
+        const label = `${fileKind(kind).label} ${slot}`;
+        const safeName = (n: string) => n.replace(/[^\w.-]+/g, "_");
+        // Keeps a copy of whatever is in the slot before it is replaced or deleted.
+        const keep = async () => {
+          const current = (await listFiles(p2, kind)).find((f) => f.slot === slot);
+          if (!current?.used) return null;
+          const f = await downloadFile(p2, kind, slot);
+          const dir = path.join(BACKUP_ROOT, "auto", "files");
+          fs.mkdirSync(dir, { recursive: true });
+          const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const out = path.join(dir, `${stamp}-${kind}${slot}-${safeName(f.name)}.bin`);
+          fs.writeFileSync(out, f.data);
+          return { name: f.name, file: out, data: f.data };
+        };
+        if (sub === "get") {
+          const f = await downloadFile(p2, kind, slot);
+          const out = a3 ?? path.join(BACKUP_ROOT, "files", `${kind}${slot}-${safeName(f.name)}.bin`);
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, f.data);
+          print(json, { kind, slot, name: f.name, bytes: f.data.length, file: out }, () => `${label} "${f.name}" (${f.data.length} bytes) → ${out}`);
+        } else if (sub === "put") {
+          if (!a3) throw new Error("Uso: p2 file put <tipo> <hueco> <fichero .wav/.gir/.gnr> [--name Nombre]");
+          const src = fs.readFileSync(a3);
+          const data = /\.wav$/i.test(a3) ? (kind === "gir" ? wavToIr(src) : (() => { throw new Error("Solo los IR (gir) se pueden subir desde WAV."); })()) : src;
+          const name = cleanName(options["--name"] ?? path.basename(a3).replace(/\.[^.]+$/, ""));
+          const previous = await keep();
+          await uploadFile(p2, kind, slot, name, data);
+          const back = await downloadFile(p2, kind, slot);
+          const ok = back.name === name && back.data.equals(data);
+          print(json, { kind, slot, name, bytes: data.length, verified: ok, replaced: previous && { name: previous.name, savedTo: previous.file } }, () =>
+            `${label}: "${name}" subido (${data.length} bytes)` + (ok ? ", comprobado" : " · ¡la comprobación NO coincide!") +
+            (previous ? `\nEl anterior ("${previous.name}") queda en ${previous.file}` : ""));
+        } else if (sub === "rm") {
+          const previous = await keep();
+          const removed = await deleteFile(p2, kind, slot);
+          const still = (await listFiles(p2, kind)).find((f) => f.slot === slot)?.used;
+          print(json, { kind, slot, removed: removed.name, savedTo: previous?.file, verified: !still }, () =>
+            `${label}: "${removed.name}" borrado` + (still ? " · ¡el hueco sigue ocupado!" : "") + (previous ? `\nCopia en ${previous.file}` : ""));
+        } else if (sub === "rename") {
+          if (!a3) throw new Error("Uso: p2 file rename <tipo> <hueco> <nombre nuevo>");
+          const name = cleanName(rest.slice(3).join(" "));
+          const previous = await keep();
+          if (!previous) throw new Error(`${label} está vacío.`);
+          // There is no rename command: delete and upload the same data with the new name.
+          await deleteFile(p2, kind, slot);
+          await uploadFile(p2, kind, slot, name, previous.data);
+          const back = await downloadFile(p2, kind, slot);
+          const ok = back.name === name && back.data.equals(previous.data);
+          print(json, { kind, slot, from: previous.name, to: name, verified: ok, savedTo: previous.file }, () =>
+            `${label}: "${previous.name}" → "${name}"` + (ok ? ", comprobado" : " · ¡la comprobación NO coincide!"));
+        } else throw new Error(usage);
+        break;
+      }
+      case "device-backup": {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const out = rest[0] ?? path.join(BACKUP_ROOT, stamp, "device-backup.bin");
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        const info = decodeDeviceInfo(await p2.read("deviceInfo"));
+        const r = await deviceBackup(p2, (i, n) => { if (!json && (i % 50 === 0 || i === n)) process.stderr.write(`\r${i}/${n} tramas`); });
+        // Same layout as Prime Studio's backup file: 128-byte header (name, version, frame count), then the frames.
+        const header = Buffer.alloc(128);
+        header.write(info.device.slice(0, 32), 0, "latin1");
+        header.write(info.version.slice(0, 7), 32, "latin1");
+        header.writeUInt16LE(r.total, 39);
+        const body = Buffer.concat(r.frames);
+        fs.writeFileSync(out, Buffer.concat([header, body]));
+        if (!json) process.stderr.write("\n");
+        print(json, { file: out, frames: r.total, bytes: body.length }, () => `Copia completa del pedal: ${r.total} tramas, ${body.length} bytes → ${out}`);
+        break;
+      }
       case "backup": {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
         const dir = rest[0] ?? path.join(BACKUP_ROOT, stamp);
@@ -177,15 +273,42 @@ async function main(argv: string[]) {
           const buf = await p2.read("presetParams", [i]);
           presets.push({ ...decodePreset(buf), hex: buf.toString("hex") });
         }
+        // The pedal leaves out embedded file names for most presets (it reports them only around the
+        // active one). Take them from an earlier backup when everything else is byte-identical.
+        const filled: string[] = [];
+        for (const p of presets) {
+          if (!p.chain.some((m) => m.modelId === 200 && !m.userFile)) continue;
+          const named = previousNamed(p.index, p.hex);
+          if (named) {
+            Object.assign(p, decodePreset(Buffer.from(named, "hex")), { hex: named });
+            filled.push(p.slot);
+          }
+        }
+        // With --files, also download every IR/GNR into <backup>/files.
+        const userFiles: { kind: string; slot: number; name: string; bytes: number; file: string }[] = [];
+        if (flags.has("--files")) {
+          fs.mkdirSync(path.join(dir, "files"), { recursive: true });
+          for (const kind of Object.keys(FILE_KINDS)) {
+            for (const f of (await listFiles(p2, kind)).filter((x) => x.used)) {
+              const got = await downloadFile(p2, kind, f.slot);
+              const rel = path.join("files", `${kind}${f.slot}-${got.name.replace(/[^\w.-]+/g, "_")}.bin`);
+              fs.writeFileSync(path.join(dir, rel), got.data);
+              userFiles.push({ kind, slot: f.slot, name: got.name, bytes: got.data.length, file: rel });
+            }
+          }
+        }
         const file = path.join(dir, "p2-backup.json");
         fs.writeFileSync(file, JSON.stringify({
           createdAt: new Date().toISOString(), device, globalsHex: globals.toString("hex"), presets,
+          ...(userFiles.length ? { userFiles } : {}),
         }, null, 2));
         const unnamed = presets.filter((p) => p.chain.some((m) => m.modelId === 200 && !m.userFile)).map((p) => p.slot);
-        print(json, { file, presets: presets.length, missingFileNames: unnamed }, () =>
+        print(json, { file, presets: presets.length, missingFileNames: unnamed, filledFromEarlier: filled }, () =>
           `${presets.length} presets guardados en ${file}` +
-          (unnamed.length ? `\nAviso: el pedal no dio el nombre del fichero incrustado en ${unnamed.join(", ")} ` +
-            "(solo lo da para el banco activo). Para poder restaurarlos, haz otra copia con ese banco activo." : ""));
+          (userFiles.length ? `\n${userFiles.length} IR/GNR bajados a ${path.join(dir, "files")}` : "") +
+          (filled.length ? `\nNombres de IR/GNR incrustados tomados de copias anteriores: ${filled.join(", ")}` : "") +
+          (unnamed.length ? `\nAviso: sin el nombre del IR/GNR incrustado en ${unnamed.join(", ")}; ` +
+            "para tenerlo, selecciona ese preset en el pedal y repite la copia." : ""));
         break;
       }
       case "set":
@@ -291,13 +414,15 @@ async function main(argv: string[]) {
         throw new Error(`Orden desconocida: ${cmd}. Prueba p2 help.`);
     }
   } finally {
-    p2.close();
+    if (!shared) p2.close();
   }
 }
 
 const BACKUP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "backups");
 
 let autoSelect = false;
+// In serve mode a slider drag sends many writes: one snapshot per preset and session is enough.
+let snapshotOnce: Map<number, string> | null = null;
 
 /** Snapshot of a preset that need not be active (checks only the write configuration). */
 async function snapshotAny(p2: P2, index: number) {
@@ -317,13 +442,46 @@ async function snapshot(p2: P2, index: number) {
   // With --select, make the target active first, but only if writing it is allowed at all.
   if (autoSelect && canWrite(index)) await p2.selectPreset(index);
   await p2.armWrites(index); // refuse protected/unauthorized/inactive presets before touching anything
+  const already = snapshotOnce?.get(index);
+  if (already) return already;
   const buf = await p2.read("presetParams", [index]);
   const dir = path.join(BACKUP_ROOT, "auto");
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 23);
   const file = path.join(dir, `${stamp}-${indexToSlot(index)}.json`);
   fs.writeFileSync(file, JSON.stringify({ createdAt: new Date().toISOString(), presets: [{ ...decodePreset(buf), hex: buf.toString("hex") }] }, null, 2));
+  snapshotOnce?.set(index, file);
   return file;
+}
+
+/**
+ * Looks in earlier backups for the same preset with its embedded file names: only if the data is
+ * identical apart from those names (so the preset has not changed since). Returns that hex.
+ */
+function previousNamed(index: number, hex: string): string | null {
+  const strip = (h: string) => {
+    const b = Buffer.from(h, "hex");
+    let o = 21;
+    for (let i = 0; i < 20 && o + 3 <= b.length; i++) o += 3 + b[o + 2];
+    return b.subarray(0, o).toString("hex"); // header and chain, without the file-name trailer
+  };
+  const want = strip(hex);
+  let dirs: string[] = [];
+  try {
+    dirs = fs.readdirSync(BACKUP_ROOT).filter((d) => /^\d{4}-/.test(d)).sort().reverse();
+  } catch {
+    return null;
+  }
+  for (const d of dirs) {
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(BACKUP_ROOT, d, "p2-backup.json"), "utf8"));
+      const p = (b.presets ?? []).find((x: { index: number }) => x.index === index);
+      if (!p?.hex || strip(p.hex) !== want) continue;
+      const decoded = decodePreset(Buffer.from(p.hex, "hex"));
+      if (decoded.chain.every((m) => m.modelId !== 200 || m.userFile)) return p.hex;
+    } catch {}
+  }
+  return null;
 }
 
 /** Adds the file name to modules that point at a user file slot (models 100-109). */
@@ -340,7 +498,7 @@ async function nameUserSlots(p2: P2, preset: Preset) {
 }
 
 function print(json: boolean, data: unknown, text: () => string) {
-  process.stdout.write((json ? JSON.stringify(data, null, 2) : text()) + "\n");
+  out((json ? JSON.stringify(data, null, 2) : text()) + "\n");
 }
 
 function formatPreset(p: Preset) {
@@ -355,7 +513,71 @@ function formatPreset(p: Preset) {
   return lines.join("\n");
 }
 
-main(process.argv.slice(2)).catch((e) => {
+/** Everything a client needs to build editors: modules, models, parameter scales, globals. */
+function catalog() {
+  return {
+    modules: MODULE_TYPES.filter((m) => m.models.length).map((m) => ({
+      type: m.type,
+      key: m.key,
+      name: m.name,
+      models: m.models,
+      userFiles: USER_FILE_TYPE[m.type] !== undefined,
+      params: m.models.map((_, id) => paramDefs(m.type, id).map((d) => ({ name: d.name, ...d.scale }))),
+      // Modules with a user file (GIR/GNR) use the parameters shared by every model of their type.
+      userFileParams: (PARAMS[m.type]?.all ?? []).map((d) => ({ name: d.name, ...d.scale })),
+    })),
+    globals: GLOBAL_DEFS.map((d) => ({ key: d.key, label: d.label, kind: d.type.kind })),
+    inputGainSteps: INPUT_GAIN_STEPS,
+  };
+}
+
+/**
+ * JSON-lines server for the GUI: one request per line, {"id": 1, "args": ["get", "10D"]},
+ * one reply per line, {"id": 1, "ok": true, "data": {...}} or {"id": 1, "ok": false, "error": "..."}.
+ * The USB device stays open between requests; {"args": ["close"]} releases it.
+ */
+async function serve() {
+  const { createInterface } = await import("node:readline");
+  let device = null as P2 | null;
+  snapshotOnce = new Map();
+  const getDevice = async () => (device ??= await P2.open());
+  const reply = (o: object) => process.stdout.write(JSON.stringify(o) + "\n");
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (!line.trim()) continue;
+    let id: unknown = null;
+    try {
+      const req = JSON.parse(line);
+      id = req.id;
+      const args: string[] = (req.args ?? []).map(String);
+      if (args[0] === "close") {
+        device?.close();
+        device = null;
+        reply({ id, ok: true, data: null });
+        continue;
+      }
+      let captured = "";
+      out = (s) => void (captured += s);
+      try {
+        await main([...args, "--json"], getDevice);
+      } finally {
+        out = (s) => void process.stdout.write(s);
+      }
+      reply({ id, ok: true, data: captured.trim() ? JSON.parse(captured) : null });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // After a transport error the HID handle may be unusable: reopen on the next request.
+      if (/sin respuesta|no encuentro|could not|cannot write|device/i.test(message)) {
+        device?.close();
+        device = null;
+      }
+      reply({ id, ok: false, error: message });
+    }
+  }
+  device?.close();
+}
+
+const argv = process.argv.slice(2);
+(argv[0] === "serve" ? serve() : main(argv)).catch((e) => {
   process.stderr.write(`p2: ${e instanceof DeviceBusyError ? e.message : (e as Error).message}\n`);
   process.exit(1);
 });
