@@ -83,7 +83,11 @@ final class Store {
         globals = g
         guard let slot = g.currentPreset else { return }
         let p = try await client.decode(Preset.self, ["get", slot])
-        if p.index != preset?.index {
+        let demo = UserDefaults.standard.integer(forKey: "demoModule") // launch arguments arrive as text
+        if preset == nil, demo > 0 {
+            selectedPosition = demo // screenshots: start with a given module selected
+        }
+        if p.index != preset?.index, preset != nil {
             // Switched away (on the pedal) with unsaved edits: keep them so they can be recovered.
             if dirty, let old = preset, switchRequest == nil { lostEdits = old }
             selectedPosition = p.chain.first?.position
@@ -276,6 +280,16 @@ final class Store {
         }
     }
 
+    // MARK: locking presets (configuration file, no pedal involved)
+
+    func setLocked(_ slot: String, _ locked: Bool) async {
+        await perform {
+            _ = try await self.client.run([locked ? "lock" : "unlock", slot])
+            self.config = try await self.client.decode(WriteConfig.self, ["config"])
+            self.message = locked ? String(localized: "\(slot) bloqueado") : String(localized: "\(slot) desbloqueado")
+        }
+    }
+
     // MARK: user files (IR / GNR)
 
     /// CLI kind → key in the `p2 files` result.
@@ -324,6 +338,51 @@ final class Store {
         await perform {
             _ = try await self.client.run(["global"] + key.split(separator: " ").map(String.init) + [value])
             self.globals = try await self.client.decode(Globals.self, ["globals"])
+        }
+    }
+
+    // MARK: mixer, drum machine and looper
+
+    /// What the pedal last reported (it does not say on request, only when it changes).
+    var drumPlaying: Bool?
+    var looperStatus: Int?
+    var looperAction: String?
+    var songs: [LooperSong] = []
+
+    /// Mixer shortcuts that touch several settings at once (e.g. both master faders).
+    func mixer(_ args: [String]) async {
+        await perform {
+            _ = try await self.client.run(["mixer"] + args)
+            self.globals = try await self.client.decode(Globals.self, ["globals"])
+        }
+    }
+
+    func drum(play: Bool) async {
+        await perform(quiet: true) {
+            let r = try await self.client.decode(DrumReply.self, ["drum", play ? "play" : "stop"])
+            self.drumPlaying = r.playing
+        }
+    }
+
+    func looper(_ action: String) async {
+        await perform(quiet: true) {
+            let r = try await self.client.decode(LooperReply.self, ["looper", action])
+            self.looperAction = r.action
+            self.looperStatus = r.status
+        }
+    }
+
+    func reloadSongs() async {
+        await perform(quiet: true) {
+            self.songs = try await self.client.decode([LooperSong].self, ["looper", "songs"])
+        }
+    }
+
+    func saveLoop(slot: Int, name: String) async {
+        await perform(quiet: true) {
+            _ = try await self.client.run(["looper", "save", String(slot), name])
+            self.songs = try await self.client.decode([LooperSong].self, ["looper", "songs"])
+            self.message = String(localized: "Loop guardado en la canción \(slot)")
         }
     }
 

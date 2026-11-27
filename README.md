@@ -1,84 +1,116 @@
-# P-Squared (p2-editor)
+# P-Squared
 
-Editor nativo (Apple Silicon) para el Mooer Prime P2 por USB, sin la app Prime:
-la app **P-Squared** y la CLI `p2`.
+A native macOS editor for the **Mooer Prime P2** multi-effects pedal, over USB or
+Bluetooth, without the Prime app. It has two parts:
 
-```
+- **P-Squared**, a SwiftUI app for Apple Silicon Macs.
+- **`p2`**, a command-line tool with stable JSON output for scripts and assistants.
+  The app runs on top of it, so every safety check lives in one place.
+
+![P-Squared editing a preset](docs/screenshots/editor-dark.png)
+
+## Features
+
+- **Every preset, one list.** All 80 presets (banks 0–19, A–D) in a single list.
+  You can search by name, bank or what is inside: amp, filter, cab, IR (`plx`, `amp mark`, `svt810`…).
+
+  ![Search inside presets](docs/screenshots/search.png)
+
+- **Signal chain editing.** Turn blocks on and off, drag to reorder, and add or
+  remove modules. You can change the model, including user IRs and captures. Sliders use the
+  pedal's own units (dB, ms, Hz…), and changes are heard right away. Save with ⌘S.
+
+  ![Adding a module](docs/screenshots/add-module.png)
+
+- **IRs and captures (GIR/GNR).** List, download, upload (from `.wav`, `.gir` or
+  `.gnr`), rename and delete user files, like Mooer Studio does.
+
+  ![IR and capture manager](docs/screenshots/ir-manager.png)
+
+- **Mixer, drum machine and looper.** Mixer faders, mute, pan, master and
+  mono/stereo. The drum machine has 56 grooves and 4 metronomes, with tempo, tap
+  tempo and volume. The looper has record/dub, play, stop, undo, clear, song
+  slots and drum sync.
+- **Global settings.** Cabsim, Global EQ, input gain and the EFX section
+  (compressor, EQ, reverb).
+- **Safe by design.** Optional per-preset locks, unsaved-change prompts (also
+  when the preset is changed on the pedal itself), an automatic snapshot before
+  every write, and full backups. The tool never sends firmware, factory-reset or
+  restore commands.
+- **English and Spanish**, **light and dark** appearance (or follow the system).
+
+  ![Light appearance](docs/screenshots/editor-light.png)
+
+## Install
+
+Requires macOS 15+, Node.js 20+ and Xcode command-line tools.
+
+```sh
 npm install && npm run build
-ln -s "$PWD/bin/p2" ~/.local/bin/p2
-p2 list
-p2 get 19A --json
-npm test                                # pruebas con un pedal simulado
-ble/install.sh                          # puente Bluetooth (opcional): ~/.local/lib/p2/p2-ble
+ln -s "$PWD/bin/p2" ~/.local/bin/p2     # the CLI
+gui/build-app.sh                        # builds and installs ~/Applications/P-Squared.app
+ble/install.sh                          # optional: Bluetooth helper (~/.local/lib/p2/p2-ble)
+npm test                                # tests against a simulated pedal
 ```
 
-Conexión: por USB si el pedal está enchufado; si no, por Bluetooth (si está
-instalado `p2-ble`). Se fuerza con `--usb` / `--ble` o `P2_TRANSPORT=usb|ble|auto`.
-Por Bluetooth todo funciona igual, pero más despacio (~1 s por orden, ~10 s para
-leer los 80 presets). La primera vez macOS pide permiso de Bluetooth para `p2-ble`,
-y el pedal no debe estar conectado a la app Prime a la vez.
+The pedal is used over USB when plugged in, otherwise over Bluetooth if the
+helper is installed. Force one with `--usb` / `--ble` or
+`P2_TRANSPORT=usb|ble|auto`. Bluetooth works the same, only slower (about 1 s per
+command). The first time, macOS asks for Bluetooth permission for `p2-ble`.
 
-Lectura: `info`, `list`, `get <preset>`, `globals`, `files`, `backup`.
-Cambio de preset activo: `select <preset>`.
-Edición: `set`, `on`, `off`, `model`, `add`, `rm`, `move`, `apply`, `save`, `copy`,
-`restore` (ver `p2 help`; `--select` activa el preset antes de editar).
-Ajustes globales: `global <ajuste> <valor>` (Cabsim, Global EQ, Input Gain, EFX).
-IR y capturas: `files`, `file get|put|rename|rm`, `backup --files`, `device-backup`. Los presets se
-nombran como en el pedal: banco 0–19 y letra A–D (`10D`), o por índice (`#44`).
+Prime Studio and the Prime app must be closed while P-Squared or `p2` use the
+pedal, because they share the same connection.
 
+## Command line
+
+Presets are named as on the pedal: bank 0–19 plus letter A–D (`10D`), or by
+index (`#44`). Add `--json` to any command for machine-readable output.
+
+```sh
+p2 list                              # preset names
+p2 get 10D --json                    # one preset's chain and parameters
+p2 set 10D reverb decay 35 --select  # edit the active preset (heard, not saved)
+p2 save 10D                          # store it
+p2 apply 10D preset.json --save      # make a preset match a JSON description
+p2 copy 5A 10D                       # copy a whole preset, IRs included
+p2 global geq 100 -1.5               # global settings
+p2 mixer usb -3 · p2 mixer vocal mute · p2 mixer master stereo
+p2 drum play · p2 drum pattern rock02 · p2 drum bpm 96
+p2 looper rec · p2 looper play · p2 looper save 3 "Intro"
+p2 file put gir 9 cab.wav            # upload an IR
+p2 backup --files                    # all presets to JSON, plus every IR/GNR
+p2 restore 10D backups/<date>/p2-backup.json
 ```
-p2 set 10D 4 decay 35 --select       # en el búfer de edición (se oye, no se guarda)
-p2 save 10D                          # guarda
-p2 apply 10D preset.json --select --save
-p2 copy 19A 10D                      # copia entera, IR incluidos
-p2 global geq 100 -1.5
-p2 restore 10D backups/<fecha>/p2-backup.json
-```
 
-La edición actúa sobre el preset activo del pedal (`--select` lo activa antes) y
-puede escribir en cualquier banco. Protección opcional en
-`~/.config/p2-editor/config.json` (`p2 config` la muestra):
+Edits apply to the pedal's active preset (`--select` activates it first). Run
+`p2 help` for the full list.
+
+### Write protection
+
+Optional, in `~/.config/p2-editor/config.json` (`p2 config` shows it):
 
 ```json
-{ "protected": ["19A", "19B", "19C", "19D"], "writable": ["10D"],
-  "files": { "writable": ["gir:9", "gir:10"] } }
+{ "protected": ["19A", "19B", "19C", "19D"],
+  "files": { "protected": ["gir:1"] } }
 ```
 
-`protected`: nunca se escriben. `writable` (opcional): si está, solo esos. `files`
-hace lo mismo con los huecos de IR/GNR (`gir:1`…`entire:10`). Durante
-el desarrollo ese fichero protege 19A–19D y limita las pruebas al 10D; al terminar
-basta con borrarlo. Cada escritura deja una instantánea en `backups/auto/`.
+`protected` presets are never written. An optional `writable` list allows only
+those. `p2 lock` / `p2 unlock` change the list, and so does the lock icon in the app.
+`files` does the same for IR/GNR slots (`gir:1` … `entire:10`).
 
-Estado: fase 2 (lectura y escritura por CLI) completa; falta la interfaz gráfica. El protocolo está en [docs/protocolo.md](docs/protocolo.md).
+## How it works
 
-Prime Studio y la app Prime tienen que estar cerradas mientras se usa `p2`.
+The pedal speaks a small packet protocol (`AA 55`, length, command, payload,
+CRC-16) over USB HID or a Bluetooth LE serial channel. It is documented in
+[docs/protocolo.md](docs/protocolo.md) (in Spanish). The CLI only sends commands
+from an explicit allow-list. The app talks to `p2 serve` (one JSON request per
+line), so both share the same checks.
 
-## App para Mac: P-Squared
+`P2_TRANSPORT=sim` runs everything against a simulated pedal with made-up presets.
+The screenshots were taken that way.
 
-```
-gui/build-app.sh        # compila (arm64) e instala ~/Applications/P-Squared.app
-```
+## Notice
 
-La app usa `p2 serve` por debajo: todo pasa por la misma CLI y sus salvaguardas.
-
-- Barra lateral: los 80 presets por bancos. **Pulsar un preset lo selecciona en el
-  pedal** (igual que la app Prime); el candado indica que la configuración no
-  permite escribirlo.
-- Cadena: bloques con encendido; arrastrar un bloque sobre otro lo mueve; "+"
-  añade módulos (modelos e IR/GNR de usuario).
-- Editor del módulo: modelo, encendido, quitar y deslizadores en las unidades del
-  pedal; los cambios se oyen al momento y se guardan con Guardar (⌘S).
-- Buscador: por nombre, banco o contenido (`plx`, `ampli mark`, `filtro`, `svt810`…).
-- Menú "…": copiar en otro preset y restaurar desde una copia. Barra de
-  herramientas: IR y capturas (bajar, subir, renombrar, borrar), ajustes globales,
-  copia de seguridad y releer.
-- Mientras la app está delante tiene el USB; a los 15 s en segundo plano lo suelta
-  para que otro proceso `p2` pueda usar el pedal. Si el preset cambia en el propio
-  pedal, la app lo sigue.
-- Idioma: inglés o español según el idioma del sistema (las tablas están en
-  `gui/Resources/*.lproj`). La app pasa su idioma a la CLI (`P2_LANG`), así que los
-  mensajes de error también salen traducidos. La CLI usa `P2_LANG` o el idioma del
-  sistema; por defecto, español.
-- Cambios sin guardar: al cambiar de preset (en la app), al salir, o si se cambia
-  de preset en el propio pedal (que descarta los cambios), la app avisa y ofrece
-  guardar, descartar o recuperar los cambios.
+A personal, unofficial interoperability project. It is not affiliated with or
+endorsed by Mooer, and it contains no code or assets from Mooer. Use it at your
+own risk, and keep a backup (`p2 backup --files`, `p2 device-backup`).

@@ -24,6 +24,13 @@ struct EditorView: View {
                     .onSubmit { Task { await store.save(name: name) } }
                 if store.dirty { Text("sin guardar").font(.caption).padding(4).background(Palette.highlight, in: Capsule()) }
                 Spacer()
+                Button {
+                    Task { await store.setLocked(preset.slot, writable) }
+                } label: {
+                    Image(systemName: writable ? "lock.open" : "lock.fill")
+                }
+                .buttonStyle(.borderless)
+                .help(writable ? Text("Bloquear este preset") : Text("Desbloquear este preset"))
                 Menu {
                     Button("Copiar en otro preset…") { showCopy = true }
                     Button("Restaurar desde una copia…") { showRestore = true }.disabled(!writable)
@@ -37,8 +44,13 @@ struct EditorView: View {
                     .disabled(!canSave)
             }
             if !writable {
-                Label("Preset protegido (\(configName)): solo lectura.", systemImage: "lock.fill")
-                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Label("Preset bloqueado: solo lectura.", systemImage: "lock.fill")
+                    Button("Desbloquear") { Task { await store.setLocked(preset.slot, false) } }
+                        .buttonStyle(.link)
+                }
+                .font(.callout).foregroundStyle(.secondary)
+                .help(configName)
             }
             ChainView(writable: writable)
             Divider()
@@ -159,8 +171,8 @@ struct ModuleCard: View {
 
 struct AddModuleMenu: View {
     @Environment(Store.self) private var store
-    @State private var open = false
-    @State private var type: Int?
+    @State private var open = UserDefaults.standard.bool(forKey: "demoAdd")
+    @State private var type: Int? = UserDefaults.standard.integer(forKey: "demoAddType") > 0 ? UserDefaults.standard.integer(forKey: "demoAddType") : nil
 
     var body: some View {
         Button { open.toggle() } label: {

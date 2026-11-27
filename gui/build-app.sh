@@ -36,6 +36,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --sign - "$APP"
+# NO_INSTALL=1: leave the bundle in build/ (e.g. while the installed copy is running).
+if [ -n "${NO_INSTALL:-}" ]; then echo "Generada en $(pwd)/$APP"; exit 0; fi
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/$NAME.app"
 # The app used to be called "P2 Editor": remove that copy unless it is running right now.

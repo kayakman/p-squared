@@ -2,9 +2,10 @@ import fs from "node:fs";
 import { L } from "./i18n.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { canWrite, loadConfig } from "./config.js";
+import { canWrite, loadConfig, setLocked } from "./config.js";
 import { cleanName, deleteFile, deviceBackup, downloadFile, FILE_KINDS, fileKind, listFiles, uploadFile, wavToIr } from "./files.js";
-import { decodeGlobals, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, rawGlobal, setGlobal, shownValue } from "./globals.js";
+import { decodeGlobals, DRUM_PATTERNS, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, MIXER_CHANNELS, rawGlobal, setGlobal, shownValue } from "./globals.js";
+import { drum, drumPatterns, groupSettings, looper, LOOPER_ACTIONS, looperSongs, saveLoop } from "./live.js";
 import { DeviceBusyError, P2 } from "./device.js";
 import { MODULE_TYPES, USER_FILE_TYPE } from "./models.js";
 import { PARAMS, paramDefs } from "./params.js";
@@ -26,6 +27,12 @@ Uso:
   p2 globals [--json]          Ajustes globales (cabsim, Global EQ, input gain, EFX) y preset activo
   p2 global <ajuste> <valor>   Cambia un ajuste global: p2 global geq 100 -1.5 · p2 global gain 0.5
                                p2 global cabsim off · p2 global reverb mix 30 (lista: p2 globals)
+  p2 mixer [<canal> <valor>]   Mezclador: p2 mixer usb -3 · p2 mixer vocal mute · p2 mixer bluetooth pan L20
+                               canales: vocal, bluetooth, usb, instrument, master (master mute|link|unlink|
+                               mono|stereo|left <dB>|right <dB>|<dB>); niveles de -30 a +6 dB
+  p2 drum [play|stop|pattern <n|nombre>|bpm <40-260>|level <0-100>|patterns]   Caja de ritmos
+  p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|save <canción> <nombre>]
+                               Looper (save guarda lo grabado en una canción vacía)
   p2 files [--json]            Ficheros de usuario en el pedal (GIR, GNR)
   p2 file get <tipo> <hueco> [destino]          Baja un IR/GNR (tipo: gir, drive, preamp, entire)
   p2 file put <tipo> <hueco> <fichero> [--name N]   Sube un .wav/.gir (IR) o .gnr al hueco
@@ -35,6 +42,7 @@ Uso:
   p2 backup [carpeta] [--files]   Copia de los 80 presets a JSON (con --files, también los IR/GNR)
   p2 select <preset>           Cambia el preset activo del pedal (descarta cambios sin guardar)
   p2 config                    Muestra qué presets están protegidos contra escritura
+  p2 lock|unlock <presets…>    Bloquea o desbloquea presets para escritura (p. ej. p2 lock 19A 19B)
   p2 catalog                   Módulos, modelos y escalas de parámetros en JSON
   p2 serve                     Modo servidor JSON por líneas (lo usa la interfaz gráfica)
 
@@ -93,6 +101,14 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
   if (!cmd || cmd === "help" || flags.has("--help")) return void process.stdout.write(HELP);
 
   if (cmd === "catalog") return print(true, catalog(), () => "");
+  if (cmd === "lock" || cmd === "unlock") {
+    if (!rest.length) throw new Error(L(`Uso: p2 ${cmd} <preset> [más presets…]`, `Usage: p2 ${cmd} <preset> [more presets…]`));
+    const indices = rest.map(parsePresetRef);
+    const cfg = setLocked(indices, cmd === "lock");
+    const slots = indices.map(indexToSlot).join(", ");
+    return print(json, { [cmd === "lock" ? "locked" : "unlocked"]: indices.map(indexToSlot), protected: cfg.protected.map(indexToSlot), writable: cfg.writable?.map(indexToSlot) ?? null }, () =>
+      (cmd === "lock" ? L(`Bloqueado: ${slots}`, `Locked: ${slots}`) : L(`Desbloqueado: ${slots}`, `Unlocked: ${slots}`)) + ` (${cfg.file})`);
+  }
   if (cmd === "config") {
     const cfg = loadConfig();
     const slots = (l: number[]) => l.map(indexToSlot).join(", ");
@@ -114,7 +130,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
       case "info": {
         const info = decodeDeviceInfo(await p2.read("deviceInfo"));
         print(json, { ...info, transport: p2.transport }, () =>
-          `${info.device} · firmware ${info.version} (${info.firmwareType}, ${info.mode}) · ${p2.transport === "ble" ? "Bluetooth" : "USB"}\n` +
+          `${info.device} · firmware ${info.version} (${info.firmwareType}, ${info.mode}) · ${p2.transport === "ble" ? "Bluetooth" : p2.transport === "sim" ? "demo" : "USB"}\n` +
           `${info.presets} presets · ${info.girSlots} huecos GIR · ${info.gnrSlots} huecos GNR`);
         break;
       }
@@ -170,6 +186,55 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         const fmt = (x: number) => { const v = shownValue(d, x); return typeof v === "boolean" ? (v ? "on" : "off") : String(v); };
         print(json, { setting: d.key, label: d.label, before: shownValue(d, before), value: shownValue(d, raw), changed: r.changed }, () =>
           r.changed ? `${d.label}: ${fmt(before)} → ${fmt(raw)}` : `${d.label} ya era ${fmt(raw)}`);
+        break;
+      }
+      case "mixer": {
+        if (!rest.length) {
+          const st = await groupSettings(p2, "mixer");
+          print(json, st, () => formatMixer(st));
+          break;
+        }
+        const changes = mixerChanges(rest);
+        const r = await applyGlobals(p2, changes);
+        print(json, r, () => formatChanges(r));
+        break;
+      }
+      case "drum": {
+        const [sub, ...vals] = rest;
+        if (!sub) {
+          const st = await groupSettings(p2, "drum");
+          print(json, st, () => formatGroup(st));
+        } else if (sub === "play" || sub === "stop" || sub === "start") {
+          const r = await drum(p2, sub !== "stop");
+          print(json, r, () => (r.playing ? L("Caja de ritmos en marcha", "Drum machine playing") : L("Caja de ritmos parada", "Drum machine stopped")));
+        } else if (sub === "patterns" || sub === "list") {
+          const names = await drumPatterns(p2);
+          print(json, names.map((name, i) => ({ number: i + 1, name })), () => names.map((n, i) => `${String(i + 1).padStart(2)}  ${n}`).join("\n"));
+        } else if (["pattern", "bpm", "level"].includes(sub) && vals.length) {
+          const r = await applyGlobals(p2, [[`drum ${sub}`, vals.join(" ")]]);
+          print(json, r, () => formatChanges(r));
+        } else throw new Error(L("Uso: p2 drum [play|stop|pattern <n|nombre>|bpm <40-260>|level <0-100>|patterns]", "Usage: p2 drum [play|stop|pattern <n|name>|bpm <40-260>|level <0-100>|patterns]"));
+        break;
+      }
+      case "looper": {
+        const [sub, ...vals] = rest;
+        if (!sub) {
+          const st = await groupSettings(p2, "looper");
+          const songs = await looperSongs(p2);
+          print(json, { ...st, songs }, () => formatGroup(st) + "\n" + songs.map((x) => `  S${x.slot === 10 ? 0 : x.slot}  ${x.used ? x.name : "—"}`).join("\n"));
+        } else if (sub in LOOPER_ACTIONS) {
+          const r = await looper(p2, sub);
+          print(json, r, () => `Looper: ${sub}`);
+        } else if (sub === "songs") {
+          const songs = await looperSongs(p2);
+          print(json, songs, () => songs.map((x) => `${String(x.slot).padStart(2)}  ${x.used ? x.name : "—"}`).join("\n"));
+        } else if (sub === "save" && vals.length >= 2) {
+          const r = await saveLoop(p2, Number(vals[0]), vals.slice(1).join(" "));
+          print(json, r, () => (r.saved ? L(`Loop guardado en la canción ${r.slot}: ${r.name}`, `Loop saved to song ${r.slot}: ${r.name}`) : L(`El pedal no confirmó la canción ${r.slot}.`, `The pedal did not confirm song ${r.slot}.`)));
+        } else if (["level", "sync", "song"].includes(sub) && vals.length) {
+          const r = await applyGlobals(p2, [[`looper ${sub}`, vals.join(" ")]]);
+          print(json, r, () => formatChanges(r));
+        } else throw new Error(L("Uso: p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|songs|save <canción> <nombre>]", "Usage: p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|songs|save <song> <name>]"));
         break;
       }
       case "files": {
@@ -433,6 +498,63 @@ let autoSelect = false;
 let snapshotOnce: Map<number, string> | null = null;
 
 /** Snapshot of a preset that need not be active (checks only the write configuration). */
+/** Writes several global settings at once (one 0x13) and reports what changed. */
+async function applyGlobals(p2: P2, pairs: [string, string][]) {
+  const edits = pairs.map(([key, value]) => {
+    const d = findGlobal(key);
+    return { d, raw: rawGlobal(d, value) };
+  });
+  const r = await p2.writeGlobals((b) => edits.forEach((e) => setGlobal(b, e.d, e.raw)));
+  const at = (b: Buffer, d: (typeof edits)[number]["d"]) => (d.u16 ? b.readUInt16LE(d.offset) : b[d.offset]);
+  return {
+    changed: r.changed,
+    settings: edits.map(({ d, raw }) => ({ setting: d.key, label: d.label, before: shownValue(d, at(r.before, d)), value: shownValue(d, raw) })),
+  };
+}
+
+/** "usb -3", "vocal mute", "bluetooth pan L20", "master stereo"… → global settings. */
+function mixerChanges(args: string[]): [string, string][] {
+  const [channel, ...vals] = args.map((a) => a.toLowerCase());
+  const value = vals.join(" ");
+  const usage = L(
+    "Uso: p2 mixer <vocal|bluetooth|usb|instrument> <dB|mute|unmute|pan C/L20/R20> · p2 mixer master <dB|mute|unmute|link|unlink|mono|stereo|left <dB>|right <dB>>",
+    "Usage: p2 mixer <vocal|bluetooth|usb|instrument> <dB|mute|unmute|pan C/L20/R20> · p2 mixer master <dB|mute|unmute|link|unlink|mono|stereo|left <dB>|right <dB>>",
+  );
+  if (!value) throw new Error(usage);
+  if (value === "mute" || value === "unmute") return [[`${channel} mute`, value === "mute" ? "on" : "off"]];
+  if (channel === "master") {
+    if (value === "link" || value === "unlink") return [["master link", value === "link" ? "on" : "off"]];
+    if (value === "mono" || value === "stereo") return [["output", value]];
+    if (vals[0] === "left" || vals[0] === "right") return [[`master ${vals[0]}`, vals.slice(1).join(" ")]];
+    return [["master left", value], ["master right", value]];
+  }
+  if (!MIXER_CHANNELS.some((c) => c.key === channel)) throw new Error(usage);
+  if (vals[0] === "pan") return [[`${channel} pan`, vals.slice(1).join("")]];
+  return [[`${channel} level`, vals[0] === "level" ? vals.slice(1).join(" ") : value]];
+}
+
+const fmtValue = (v: { value: string | number | boolean; unit?: string } | undefined) =>
+  !v ? "?" : typeof v.value === "boolean" ? (v.value ? "on" : "off") : `${v.value}${v.unit ? " " + v.unit : ""}`;
+
+function formatGroup(st: Record<string, { label: string; value: string | number | boolean; unit?: string }>) {
+  return Object.entries(st).map(([k, v]) => `${v.label.padEnd(18)} ${fmtValue(v)}   (${k})`).join("\n");
+}
+
+function formatMixer(st: Record<string, { label: string; value: string | number | boolean; unit?: string }>) {
+  const row = (label: string, key: string) =>
+    `${label.padEnd(11)} ${fmtValue(st[`${key} level`]).padStart(9)}  ${String(st[`${key} pan`]?.value ?? "").padEnd(4)} ${st[`${key} mute`]?.value ? "MUTE" : ""}`;
+  const m = (k: string) => st[k]?.value;
+  return [
+    ...MIXER_CHANNELS.map((c) => row(c.label, c.key)),
+    `${"Master".padEnd(11)} L ${fmtValue(st["master left"])} · R ${fmtValue(st["master right"])}  ${m("output")}${m("master link") ? " · link" : ""}${m("master mute") ? " · MUTE" : ""}`,
+  ].join("\n");
+}
+
+function formatChanges(r: Awaited<ReturnType<typeof applyGlobals>>) {
+  const f = (v: string | number | boolean) => (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+  return r.settings.map((x) => (x.before === x.value ? L(`${x.label} ya era ${f(x.value)}`, `${x.label} was already ${f(x.value)}`) : `${x.label}: ${f(x.before)} → ${f(x.value)}`)).join("\n");
+}
+
 async function snapshotAny(p2: P2, index: number) {
   loadConfig(); // surface config errors early
   if (!canWrite(index)) p2.armSaveAs(index); // throws the configuration error
@@ -534,8 +656,9 @@ function catalog() {
       // Modules with a user file (GIR/GNR) use the parameters shared by every model of their type.
       userFileParams: (PARAMS[m.type]?.all ?? []).map((d) => ({ name: d.name, ...d.scale })),
     })),
-    globals: GLOBAL_DEFS.map((d) => ({ key: d.key, label: d.label, kind: d.type.kind })),
+    globals: GLOBAL_DEFS.map((d) => ({ key: d.key, label: d.label, kind: d.type.kind, group: d.group })),
     inputGainSteps: INPUT_GAIN_STEPS,
+    drumPatterns: DRUM_PATTERNS,
   };
 }
 

@@ -98,13 +98,15 @@ struct ModuleType: Decodable, Hashable, Identifiable {
 struct GlobalDef: Decodable, Hashable {
     let key: String
     let label: String
-    let kind: String // switch, db, knob, gain
+    let kind: String // switch, db, knob, gain, fader, pan, choice, range
+    let group: String? // general, mixer, drum, looper
 }
 
 struct Catalog: Decodable {
     let modules: [ModuleType]
     let globals: [GlobalDef]
     let inputGainSteps: [String]
+    let drumPatterns: [String]?
 
     func module(_ type: Int) -> ModuleType? { modules.first { $0.type == type } }
 
@@ -169,4 +171,19 @@ struct DeviceInfo: Decodable {
     let version: String
     let firmwareType: String
     let transport: String? // "usb" or "ble"
+}
+
+struct LooperSong: Decodable, Hashable {
+    let slot: Int
+    let used: Bool
+    let name: String
+}
+
+struct DrumReply: Decodable {
+    let playing: Bool
+}
+
+struct LooperReply: Decodable {
+    let action: String
+    let status: Int?
 }

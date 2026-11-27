@@ -78,3 +78,34 @@ export function assertFileWritable(kind: string, slot: number, cfg = loadConfig(
     throw new Error(L(`El fichero ${ref} no está en "files.writable" de ${cfg.file} (${cfg.files.writable.join(", ")}).`, `File ${ref} is not in "files.writable" of ${cfg.file} (${cfg.files.writable.join(", ")}).`));
   }
 }
+
+/**
+ * Locks (protects) or unlocks presets in the configuration file, keeping the rest of it.
+ * Unlocking also adds the preset to "writable" when that list exists, so that unlocked
+ * really means writable.
+ */
+export function setLocked(indices: number[], locked: boolean) {
+  const file = configFile();
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(L(`No puedo leer ${file}: ${(e as Error).message}`, `Cannot read ${file}: ${(e as Error).message}`));
+  }
+  const toIndex = (r: unknown) => parsePresetRef(String(r));
+  const order = (list: number[]) => [...new Set(list)].sort((a, b) => a - b).map(indexToSlot);
+  let prot = ((raw.protected as unknown[]) ?? []).map(toIndex);
+  let writable = Array.isArray(raw.writable) ? (raw.writable as unknown[]).map(toIndex) : null;
+  if (locked) {
+    prot = [...prot, ...indices];
+    if (writable) writable = writable.filter((i) => !indices.includes(i));
+  } else {
+    prot = prot.filter((i) => !indices.includes(i));
+    if (writable) writable = [...writable, ...indices];
+  }
+  raw.protected = order(prot);
+  if (writable) raw.writable = order(writable);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2) + "\n");
+  return loadConfig();
+}

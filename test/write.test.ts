@@ -183,3 +183,58 @@ test("WAV a IR: 1024 muestras float32 a 44,1 kHz", () => {
   const expected = Math.sin((2 * Math.PI * 1000 * 11) / 44100) * (16000 / 32768);
   assert.ok(Math.abs(ir.readFloatLE(11 * 4) - expected) < 0.01, `${ir.readFloatLE(44)} vs ${expected}`);
 });
+
+import { canWrite, setLocked } from "../src/config.ts";
+
+test("bloquear y desbloquear presets en la configuración", () => {
+  const cfg = path.join(tmp, "cfg-lock.json");
+  fs.writeFileSync(cfg, JSON.stringify({ note: "keep me", protected: ["19A"], writable: ["10D"], files: { writable: ["gir:9"] } }));
+  process.env.P2_CONFIG = cfg;
+  try {
+    setLocked([44], true); // 10D
+    assert.equal(canWrite(44), false);
+    setLocked([21], false); // 5A
+    assert.equal(canWrite(21), true);
+    const raw = JSON.parse(fs.readFileSync(cfg, "utf8"));
+    assert.deepEqual(raw.protected, ["10D", "19A"]);
+    assert.deepEqual(raw.writable, ["5A"]);
+    assert.equal(raw.note, "keep me");
+    assert.deepEqual(raw.files, { writable: ["gir:9"] });
+  } finally {
+    process.env.P2_CONFIG = noConfig;
+  }
+});
+
+import { findGlobal, rawGlobal, shownValue } from "../src/globals.ts";
+import { drum, looper, looperSongs, saveLoop } from "../src/live.ts";
+
+test("mezclador, caja de ritmos y looper: escalas de los globales", () => {
+  const level = findGlobal("usb level");
+  assert.equal(rawGlobal(level, "-3"), 54);
+  assert.equal(shownValue(level, 72), 6);
+  assert.throws(() => rawGlobal(level, "7"), /-30 a \+6/);
+  const pan = findGlobal("bluetooth pan");
+  assert.equal(rawGlobal(pan, "L20"), 30);
+  assert.equal(rawGlobal(pan, "c"), 50);
+  assert.equal(shownValue(pan, 75), "R25");
+  const pattern = findGlobal("drum pattern");
+  assert.equal(rawGlobal(pattern, "12"), 11);
+  assert.equal(rawGlobal(pattern, "blues03"), 11);
+  assert.equal(shownValue(pattern, 56), "METRONOME01");
+  assert.throws(() => rawGlobal(findGlobal("drum bpm"), "261"), /40 a 260/);
+  assert.equal(rawGlobal(findGlobal("output"), "mono"), 0);
+});
+
+test("caja de ritmos y looper: órdenes en vivo y canciones", async () => {
+  const { fake, p2 } = setup();
+  assert.equal((await drum(p2, true)).playing, true);
+  assert.equal(fake.drumPlaying, true);
+  assert.equal((await looper(p2, "rec")).status, 1);
+  await assert.rejects(looper(p2, "erase"), /desconocida/);
+  const saved = await saveLoop(p2, 2, "Intro");
+  assert.equal(saved.saved, true);
+  assert.equal((await looperSongs(p2)).find((s) => s.slot === 2)?.name, "Intro");
+  await assert.rejects(saveLoop(p2, 2, "Otra"), /no la sobrescribo/);
+  // 0x4b is only let through by saveLoop().
+  await assert.rejects(p2.send(0x4b, [3, 2]), /no permitida/);
+});

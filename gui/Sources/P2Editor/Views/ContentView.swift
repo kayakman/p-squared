@@ -4,6 +4,9 @@ struct ContentView: View {
     @Environment(Store.self) private var store
     @State private var showGlobals = false
     @State private var showFiles = false
+    @State private var showTools = false
+    // Launch arguments used to stage screenshots (e.g. -demoSheet files).
+    @AppStorage("demoSheet") private var demoSheet = ""
 
     var body: some View {
         NavigationSplitView {
@@ -38,6 +41,8 @@ struct ContentView: View {
                 if store.busy || store.paramInFlight { ProgressView().controlSize(.small) }
                 Button { showFiles = true } label: { Label("IR y capturas", systemImage: "waveform.badge.plus") }
                     .disabled(store.files.isEmpty)
+                Button { showTools = true } label: { Label("Mezclador, ritmos y looper", systemImage: "slider.vertical.3") }
+                    .disabled(store.globals == nil)
                 Button { showGlobals = true } label: { Label("Ajustes globales", systemImage: "gearshape") }
                     .disabled(store.globals == nil)
                 Button { Task { await store.backup() } } label: { Label("Copia de seguridad", systemImage: "externaldrive.badge.timemachine") }
@@ -45,8 +50,19 @@ struct ContentView: View {
             }
         }
         .navigationSubtitle(subtitle)
+        .task(id: store.catalog != nil && store.preset != nil) {
+            guard store.catalog != nil, store.preset != nil, !demoSheet.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(1))
+            switch demoSheet {
+            case "files": showFiles = true
+            case "globals": showGlobals = true
+            case "mixer", "drum", "looper": showTools = true
+            default: break
+            }
+        }
         .sheet(isPresented: $showGlobals) { GlobalsView() }
         .sheet(isPresented: $showFiles) { FilesView() }
+        .sheet(isPresented: $showTools) { ToolsView(tab: ToolsView.Tab(rawValue: demoSheet) ?? .mixer) }
         .alert(unsavedTitle, isPresented: Binding(get: { store.switchRequest != nil }, set: { if !$0 { store.switchRequest = nil } })) {
             let target = store.switchRequest
             Button("Guardar y cambiar") { if let target { Task { await store.resolveSwitch(to: target, save: true) } } }
@@ -76,7 +92,7 @@ struct ContentView: View {
     private var subtitle: String {
         let off = String(localized: "desconectado")
         guard let info = store.info else { return store.connected ? "" : off }
-        let link = info.transport == "ble" ? "Bluetooth" : "USB"
+        let link = info.transport == "ble" ? "Bluetooth" : info.transport == "sim" ? "Demo" : "USB"
         return "\(info.device) · \(info.version) · \(link)" + (store.connected ? "" : " · " + off)
     }
 }
@@ -99,7 +115,7 @@ struct Banner: View {
 
 struct PresetListView: View {
     @Environment(Store.self) private var store
-    @State private var query = ""
+    @State private var query = UserDefaults.standard.string(forKey: "demoSearch") ?? ""
 
     var body: some View {
         let results = store.names.compactMap { p -> (PresetName, [Module])? in
@@ -143,12 +159,19 @@ struct PresetListView: View {
                     }
                 }
                 Spacer()
-                if !writable { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Protegido en la configuración") }
+                if !writable { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Bloqueado") }
                 if active { Image(systemName: "speaker.wave.2.fill").foregroundStyle(Palette.accent) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if writable {
+                Button { Task { await store.setLocked(p.slot, true) } } label: { Label("Bloquear \(p.slot)", systemImage: "lock") }
+            } else {
+                Button { Task { await store.setLocked(p.slot, false) } } label: { Label("Desbloquear \(p.slot)", systemImage: "lock.open") }
+            }
+        }
         .listRowBackground(active ? Palette.highlight : Color.clear)
         .disabled(store.busy)
     }

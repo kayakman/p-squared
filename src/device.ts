@@ -2,6 +2,7 @@ import HID from "node-hid";
 import { L } from "./i18n.js";
 import { execFileSync } from "node:child_process";
 import { BleTransport, bleAvailable } from "./ble.js";
+import { SimP2 } from "./sim.js";
 import { assertFileWritable, assertWritable } from "./config.js";
 import { indexToSlot } from "./preset.js";
 import { encodePacket, Packet, PacketReader, toReports } from "./protocol.js";
@@ -38,6 +39,18 @@ export const WRITE_COMMANDS = {
 const GLOBALS_WRITE = 0x13;
 
 
+// Live controls: start/stop the drum machine (u16 state) and the looper transport
+// ([action]). They change no preset or setting; the pedal answers with its new state.
+export const LIVE_COMMANDS = {
+  drum: { cmd: 0x47, reply: 0x48 }, // 71
+  looper: { cmd: 0x4d, reply: 0x4e }, // 77
+  page: { cmd: 0x41, reply: 0x42 }, // 65, [page]: the app's current screen (1 drums, 3 looper, 6 home)
+};
+
+// Looper song memory: [1, song, sync, name×20] stores the loop just recorded (reply 0x4c).
+// Only sent by saveLoop(), which first checks that the song slot is empty.
+const LOOPER_FILE = 0x4b;
+
 // Never sent, whatever the caller asks: firmware/boot, delete, reset, restore.
 export const FORBIDDEN_COMMANDS = new Set([
   0x03, 0x07, 0x2a, 0x37, 0x3c, 0x3d, 0x43, 0x9d, 0xa1, 0xa5, 0xad, 0xc1,
@@ -45,6 +58,7 @@ export const FORBIDDEN_COMMANDS = new Set([
 
 const allowed = new Set<number>(Object.values(READ_COMMANDS).map((c) => c.cmd));
 const writes = new Set<number>(Object.values(WRITE_COMMANDS));
+const live = new Set<number>(Object.values(LIVE_COMMANDS).map((c) => c.cmd));
 
 export class DeviceBusyError extends Error {}
 
@@ -82,14 +96,16 @@ export class P2 {
   private armed: number | null = null;
   private globalsWriteAllowed = false;
   private fileWriteAllowed = false;
+  private looperSaveAllowed = false;
 
-  constructor(hid: Transport, readonly transport: "usb" | "ble" | "test" = "test") {
+  constructor(hid: Transport, readonly transport: "usb" | "ble" | "sim" | "test" = "test") {
     this.hid = hid;
     this.hid.on("data", (d: Buffer) => this.onData(d));
     this.hid.on("error", () => {});
   }
 
   static async open(): Promise<P2> {
+    if ((process.env.P2_TRANSPORT ?? "").toLowerCase() === "sim") return new P2(SimP2.demo() as unknown as Transport, "sim");
     const apps = conflictingApps();
     if (apps.length) {
       throw new DeviceBusyError(
@@ -99,6 +115,7 @@ export class P2 {
     // Transport: $P2_TRANSPORT = usb | ble | auto (default: USB when plugged in, else Bluetooth).
     const mode = (process.env.P2_TRANSPORT ?? "auto").toLowerCase();
     if (mode === "ble") return new P2(await BleTransport.connect(), "ble");
+    if (mode === "sim") return new P2(SimP2.demo() as unknown as Transport, "sim"); // demo pedal, made-up data
     const info = HID.devices().find((d) => d.vendorId === VENDOR_ID && d.productId === PRODUCT_ID);
     if (!info?.path) {
       if (mode === "auto" && bleAvailable()) return new P2(await BleTransport.connect(), "ble");
@@ -160,7 +177,8 @@ export class P2 {
   /** Sends without waiting for a specific reply; resolves with what arrived meanwhile. */
   send(cmd: number, payload: number[], settleMs = 150): Promise<Packet[]> {
     const globalsOk = cmd === GLOBALS_WRITE && this.globalsWriteAllowed;
-    if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || globalsOk || (writes.has(cmd) && this.armed !== null))) {
+    const looperOk = cmd === LOOPER_FILE && this.looperSaveAllowed;
+    if (FORBIDDEN_COMMANDS.has(cmd) || !(allowed.has(cmd) || live.has(cmd) || globalsOk || looperOk || (writes.has(cmd) && this.armed !== null))) {
       return Promise.reject(new Error(L(`Orden ${hex(cmd)} no permitida.`, `Command ${hex(cmd)} not allowed.`)));
     }
     const run = () =>
@@ -174,6 +192,26 @@ export class P2 {
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => {});
     return p;
+  }
+
+  /** Drum machine / looper transport. Returns the state the pedal reports back, if it does. */
+  async live(name: keyof typeof LIVE_COMMANDS, payload: number[]) {
+    const c = LIVE_COMMANDS[name];
+    const ev = await this.send(c.cmd, payload, 300);
+    return ev.filter((e) => e.cmd === c.reply).pop()?.payload ?? null;
+  }
+
+  /** Stores the loop in memory into an empty song slot (1-10). */
+  async saveLoop(song: number, sync: number, name: string) {
+    const bytes = [...Buffer.from(name, "latin1").subarray(0, 20)];
+    while (bytes.length < 20) bytes.push(0);
+    this.looperSaveAllowed = true;
+    try {
+      const ev = await this.send(LOOPER_FILE, [1, song, sync, ...bytes], 1500);
+      return ev.filter((e) => e.cmd === LOOPER_FILE + 1).pop()?.payload ?? null;
+    } finally {
+      this.looperSaveAllowed = false;
+    }
   }
 
   /** Allows writes to `index` if the user's config permits it and it is the active preset. */

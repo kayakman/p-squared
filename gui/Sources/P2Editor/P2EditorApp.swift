@@ -23,6 +23,7 @@ struct P2EditorApp: App {
                     store.client.stop()
                 }
         }
+        .defaultSize(width: 1240, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .saveItem) {
