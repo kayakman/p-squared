@@ -7,6 +7,7 @@ import { cleanName, deleteFile, deviceBackup, downloadFile, FILE_KINDS, fileKind
 import { decodeGlobals, DRUM_PATTERNS, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, MIXER_CHANNELS, rawGlobal, setGlobal, shownValue } from "./globals.js";
 import { drum, drumPatterns, groupSettings, looper, LOOPER_ACTIONS, looperSongs, saveLoop } from "./live.js";
 import { DeviceBusyError, P2 } from "./device.js";
+import { AndroidBridge, loadPairing, pair } from "./android.js";
 import { MODULE_TYPES, USER_FILE_TYPE } from "./models.js";
 import { PARAMS, paramDefs } from "./params.js";
 import {
@@ -43,6 +44,8 @@ Uso:
   p2 select <preset>           Cambia el preset activo del pedal (descarta cambios sin guardar)
   p2 config                    Muestra qué presets están protegidos contra escritura
   p2 lock|unlock <presets…>    Bloquea o desbloquea presets para escritura (p. ej. p2 lock 19A 19B)
+  p2 android pair [código]     Android (Termux): empareja p2 con la app P2 Bridge (sin código, lo lee del portapapeles)
+  p2 android status            Android: comprueba que la app P2 Bridge responde
   p2 catalog                   Módulos, modelos y escalas de parámetros en JSON
   p2 serve                     Modo servidor JSON por líneas (lo usa la interfaz gráfica)
 
@@ -108,6 +111,19 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
     const slots = indices.map(indexToSlot).join(", ");
     return print(json, { [cmd === "lock" ? "locked" : "unlocked"]: indices.map(indexToSlot), protected: cfg.protected.map(indexToSlot), writable: cfg.writable?.map(indexToSlot) ?? null }, () =>
       (cmd === "lock" ? L(`Bloqueado: ${slots}`, `Locked: ${slots}`) : L(`Desbloqueado: ${slots}`, `Unlocked: ${slots}`)) + ` (${cfg.file})`);
+  }
+  if (cmd === "android") {
+    if (rest[0] === "pair") {
+      const r = await pair(rest[1]);
+      return print(json, r, () => L(`Emparejado con P2 Bridge (${r.bridge}). Guardado en ${r.file}`, `Paired with P2 Bridge (${r.bridge}). Saved in ${r.file}`));
+    }
+    if (rest[0] === "status") {
+      const p = loadPairing();
+      if (!p) throw new Error(L("Sin emparejar: p2 android pair <código>.", "Not paired: p2 android pair <code>."));
+      const line = await AndroidBridge.check(p);
+      return print(json, { bridge: line }, () => `P2 Bridge: ${line}`);
+    }
+    throw new Error(L("Uso: p2 android pair [código] · p2 android status", "Usage: p2 android pair [code] · p2 android status"));
   }
   if (cmd === "config") {
     const cfg = loadConfig();

@@ -67,6 +67,30 @@ command). The first time, macOS asks for Bluetooth permission for `p2-ble`.
 Prime Studio and the Prime app must be closed while P-Squared or `p2` use the
 pedal, because they share the same connection.
 
+## Android
+
+`p2` also runs on an Android phone, in [Termux](https://termux.dev). The small
+**P2 Bridge** app (`android/bridge`) owns the USB and Bluetooth connections to the pedal
+(Android only allows that through its own APIs). It serves a local socket on
+127.0.0.1 that only accepts the pairing code shown in the app.
+
+```sh
+android/deploy.sh          # on the Mac: builds the app and the CLI, installs them over adb
+```
+
+On the phone, in Termux (install Termux and Termux:API from F-Droid or GitHub):
+
+```sh
+termux-setup-storage                               # once
+bash ~/storage/downloads/p2/termux-install.sh      # installs Node and p2
+p2 android pair            # after tapping Copy in P2 Bridge (or: p2 android pair <code>)
+p2 info · p2 list · p2 get 10D
+```
+
+USB needs an OTG cable or adapter. Without one, the bridge uses Bluetooth. The app
+is built with the SDK tools directly (`android/build.sh`, no Gradle). It needs
+an Android SDK with platform 35 and JDK 17+.
+
 ## Command line
 
 Presets are named as on the pedal: bank 0–19 plus letter A–D (`10D`), or by

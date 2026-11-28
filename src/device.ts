@@ -1,6 +1,6 @@
-import HID from "node-hid";
 import { L } from "./i18n.js";
 import { execFileSync } from "node:child_process";
+import { AndroidBridge, onAndroid } from "./android.js";
 import { BleTransport, bleAvailable } from "./ble.js";
 import { SimP2 } from "./sim.js";
 import { assertFileWritable, assertWritable } from "./config.js";
@@ -98,7 +98,7 @@ export class P2 {
   private fileWriteAllowed = false;
   private looperSaveAllowed = false;
 
-  constructor(hid: Transport, readonly transport: "usb" | "ble" | "sim" | "test" = "test") {
+  constructor(hid: Transport, readonly transport: "usb" | "ble" | "sim" | "test" | "android" = "test") {
     this.hid = hid;
     this.hid.on("data", (d: Buffer) => this.onData(d));
     this.hid.on("error", () => {});
@@ -114,8 +114,12 @@ export class P2 {
     }
     // Transport: $P2_TRANSPORT = usb | ble | auto (default: USB when plugged in, else Bluetooth).
     const mode = (process.env.P2_TRANSPORT ?? "auto").toLowerCase();
+    // On Android (Termux) both go through the P2 Bridge app.
+    if (onAndroid()) return new P2(await AndroidBridge.connect(mode), "android");
     if (mode === "ble") return new P2(await BleTransport.connect(), "ble");
     if (mode === "sim") return new P2(SimP2.demo() as unknown as Transport, "sim"); // demo pedal, made-up data
+    // Loaded here so the rest of p2 works where node-hid is not installed (Android).
+    const HID = (await import("node-hid")).default;
     const info = HID.devices().find((d) => d.vendorId === VENDOR_ID && d.productId === PRODUCT_ID);
     if (!info?.path) {
       if (mode === "auto" && bleAvailable()) return new P2(await BleTransport.connect(), "ble");

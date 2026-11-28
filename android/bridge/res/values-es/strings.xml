@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">P2 Bridge</string>
+    <string name="intro">Conecta la herramienta de línea de órdenes p2 (en Termux) con un Mooer Prime P2 por USB o Bluetooth.</string>
+    <string name="code_label">Código de emparejamiento</string>
+    <string name="copy">Copiar</string>
+    <string name="copied">Código copiado</string>
+    <string name="start">Iniciar</string>
+    <string name="stop">Detener</string>
+    <string name="howto">En Termux, una vez: p2 android pair (lee el código copiado). Después usa p2 como siempre: p2 list, p2 get 10D…\n\nCierra la app Prime mientras uses el puente.</string>
+    <string name="status_stopped">Detenido</string>
+    <string name="status_waiting">Esperando a p2 en 127.0.0.1:%1$d</string>
+    <string name="status_usb">Conectado al pedal por USB</string>
+    <string name="status_ble">Conectado al pedal por Bluetooth</string>
+    <string name="status_connecting">Conectando con el pedal (%1$s)…</string>
+    <string name="status_error">Error: %1$s</string>
+    <string name="channel">Puente con el pedal</string>
+    <string name="notification">p2 puede usar el pedal</string>
+    <string name="need_permission">Hace falta el permiso de Bluetooth para usarlo sin cable.</string>
+</resources>

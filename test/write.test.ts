@@ -238,3 +238,47 @@ test("caja de ritmos y looper: órdenes en vivo y canciones", async () => {
   // 0x4b is only let through by saveLoop().
   await assert.rejects(p2.send(0x4b, [3, 2]), /no permitida/);
 });
+
+import net from "node:net";
+import { AndroidBridge } from "../src/android.ts";
+
+test("Android: p2 habla con el pedal a través del puente (código de emparejamiento)", async () => {
+  // A stand-in for the P2 Bridge app: same handshake, the simulated pedal behind it.
+  const fake = new FakeP2();
+  const server = net.createServer((sock) => {
+    let hello = "";
+    const onHello = (d: Buffer) => {
+      hello += d.toString("latin1");
+      if (!hello.includes("\n")) return;
+      sock.off("data", onHello);
+      const [magic, code, mode] = hello.trim().split(" ");
+      if (magic !== "P2BRIDGE1" || code !== "TEST-CODE-1234") return void sock.end("ERROR wrong pairing code\n");
+      if (mode === "check") return void sock.end("OK fake bridge\n");
+      sock.write("READY usb\n");
+      fake.on("data", (b: Buffer) => sock.write(b));
+      sock.on("data", (pkt: Buffer) => fake.write([0, pkt.length, ...pkt]));
+    };
+    sock.on("data", onHello);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as net.AddressInfo).port;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "p2-android-"));
+  fs.mkdirSync(path.join(home, ".config", "p2-editor"), { recursive: true });
+  const savedHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    assert.equal(await AndroidBridge.check({ code: "TEST-CODE-1234", port }), "OK fake bridge");
+    await assert.rejects(AndroidBridge.check({ code: "WRONG-CODE-0000", port }), /wrong pairing code/);
+    await assert.rejects(AndroidBridge.connect("auto"), /no está emparejado/);
+    fs.writeFileSync(path.join(home, ".config", "p2-editor", "android-bridge.json"), JSON.stringify({ code: "TEST-CODE-1234", port }));
+    const link = await AndroidBridge.connect("auto");
+    const p2 = new P2(link);
+    const names = decodePreset(await p2.read("presetParams", [44]));
+    assert.equal(names.index, 44);
+    assert.equal((await p2.read("globals")).length, 98);
+    p2.close();
+  } finally {
+    process.env.HOME = savedHome;
+    server.close();
+  }
+});
