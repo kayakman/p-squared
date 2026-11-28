@@ -386,6 +386,62 @@ final class Store {
         }
     }
 
+    // MARK: tuner
+
+    /// Latest tuner report while the tuner panel is open.
+    var tuner: TunerReading?
+    /// Why there are no tuner reports, if the CLI could not get them.
+    var tunerWarning: String?
+    /// The pedal shows the tuner because this app asked it to.
+    private var tunerShown = false
+
+    /// Whether the app left something running on the pedal (see stopLiveTools).
+    var hasLiveTools: Bool {
+        tunerShown || drumPlaying == true || looperAction == "rec" || looperAction == "play"
+    }
+
+    /// On quit: stops what this app started on the pedal (drum machine, looper) and leaves
+    /// the tuner screen. What was started from the footswitches is left alone.
+    func stopLiveTools() async {
+        if tunerShown { _ = try? await client.run(["tuner", "off"]); tunerShown = false }
+        if drumPlaying == true { _ = try? await client.run(["drum", "stop"]); drumPlaying = false }
+        if looperAction == "rec" || looperAction == "play" { _ = try? await client.run(["looper", "stop"]); looperAction = "stop" }
+    }
+
+    /// Shows the tuner page on the pedal and follows its readings until cancelled.
+    /// In the background the pedal goes back to its home screen, so the USB device can be released
+    /// (the simulated pedal of the demo copy keeps going: it has no USB device to share).
+    func runTuner() async {
+        let simulated = ProcessInfo.processInfo.environment["P2_TRANSPORT"] == "sim"
+        var shown = false
+        var lastReport = Date()
+        while !Task.isCancelled {
+            if simulated || NSApplication.shared.isActive {
+                // The pedal reports several times a second while its tuner is on screen (even
+                // with no signal); a silence means it left it (a footswitch, a reconnection).
+                if !shown || (tunerWarning == nil && Date().timeIntervalSince(lastReport) > 2) {
+                    let r = try? await client.decode(TunerOnReply.self, ["tuner", "on"])
+                    shown = r != nil
+                    tunerShown = shown
+                    tunerWarning = r?.readings == false ? r?.warning : nil
+                    lastReport = Date()
+                    if !shown { try? await Task.sleep(for: .seconds(1)); continue }
+                }
+                if let r = try? await client.decode(TunerReply.self, ["tuner", "read"]), let reading = r.reading {
+                    tuner = reading
+                    lastReport = Date()
+                }
+                try? await Task.sleep(for: .milliseconds(80))
+            } else {
+                if shown { _ = try? await client.run(["tuner", "off"]); shown = false; tunerShown = false }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        if shown, tunerShown { _ = try? await client.run(["tuner", "off"]); tunerShown = false }
+        tuner = nil
+        tunerWarning = nil
+    }
+
     // MARK: parameters (coalesced while a slider moves)
 
     private var pendingParams: [String: (position: Int, name: String, value: String)] = [:]

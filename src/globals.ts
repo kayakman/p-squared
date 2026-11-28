@@ -31,9 +31,10 @@ type Kind =
   | { kind: "fader" } // mixer faders: raw * 0.5 - 30 dB, raw 0-72 (60 = 0 dB)
   | { kind: "pan" } // 0-100, 50 = centre
   | { kind: "choice"; options: string[] } // index into options
-  | { kind: "range"; min: number; max: number }; // plain number
+  | { kind: "range"; min: number; max: number } // plain number
+  | { kind: "hz"; base: number; max: number }; // tuner reference: base + raw Hz, raw 0..max
 
-export type GlobalGroup = "general" | "mixer" | "drum" | "looper";
+export type GlobalGroup = "general" | "mixer" | "drum" | "looper" | "tuner";
 
 export interface GlobalDef {
   key: string; // CLI name: "geq 100", "comp level"...
@@ -105,6 +106,10 @@ export const GLOBAL_DEFS: GlobalDef[] = [
     { key: "looper level", label: "Looper Level", offset: 46, u16: false, type: knob },
     { key: "looper song", label: "Looper Song", offset: 47, u16: false, type: { kind: "range", min: 1, max: 10 } },
   ]),
+  ...g("tuner", [
+    { key: "tuner ref", label: "Tuner Reference", offset: 43, u16: false, type: { kind: "hz", base: 430, max: 15 } },
+    { key: "tuner mute", label: "Tuner Mute", offset: 44, u16: false, type: sw }, // silent tuning: output muted on the tuner page
+  ]),
 ];
 
 const rawAt = (b: Buffer, d: GlobalDef) => (d.u16 ? b.readUInt16LE(d.offset) : b[d.offset]);
@@ -119,6 +124,7 @@ export function shownValue(d: GlobalDef, raw: number): string | number | boolean
     case "pan": return raw === 50 ? "C" : raw < 50 ? `L${50 - raw}` : `R${raw - 50}`;
     case "choice": return d.type.options[raw] ?? `#${raw}`;
     case "range": return raw;
+    case "hz": return d.type.base + raw;
   }
 }
 
@@ -129,7 +135,7 @@ export function decodeGlobals(b: Buffer) {
     values[d.key] = {
       label: d.label,
       value: shownValue(d, raw),
-      ...(d.type.kind === "db" || d.type.kind === "gain" || d.type.kind === "fader" ? { unit: "dB" } : {}),
+      ...(d.type.kind === "db" || d.type.kind === "gain" || d.type.kind === "fader" ? { unit: "dB" } : d.type.kind === "hz" ? { unit: "Hz" } : {}),
       raw,
     };
   }
@@ -201,6 +207,12 @@ export function rawGlobal(d: GlobalDef, shown: string): number {
       const n = Number(s);
       if (!Number.isInteger(n) || n < d.type.min || n > d.type.max) throw new Error(L(`${d.label}: entero de ${d.type.min} a ${d.type.max}.`, `${d.label}: whole number from ${d.type.min} to ${d.type.max}.`));
       return n;
+    }
+    case "hz": {
+      const n = Number(s.replace(/\s*hz$/, ""));
+      const lo = d.type.base, hi = d.type.base + d.type.max;
+      if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(L(`${d.label}: de ${lo} a ${hi} Hz.`, `${d.label}: ${lo} to ${hi} Hz.`));
+      return n - lo;
     }
   }
 }

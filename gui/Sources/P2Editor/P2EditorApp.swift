@@ -72,10 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// Quitting with unsaved edits: offer to save them in the pedal first.
+    /// Quitting with unsaved edits: offer to save them in the pedal first. Either way, stop
+    /// what the app left running on the pedal (closing the window quits the app too).
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store = Store.current, store.dirty, let slot = store.preset?.slot else { return .terminateNow }
+        guard let store = Store.current else { return .terminateNow }
+        guard store.dirty, let slot = store.preset?.slot else { return stopLiveTools(store, then: sender) }
         let alert = NSAlert()
         alert.messageText = String(localized: "Hay cambios sin guardar en \(slot)")
         alert.informativeText = String(localized: "Si sales sin guardar, el pedal los mantiene hasta que cambies de preset.")
@@ -86,13 +88,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alertFirstButtonReturn:
             Task { @MainActor in
                 await store.save(name: nil)
-                sender.reply(toApplicationShouldTerminate: store.error == nil)
+                guard store.error == nil else { return sender.reply(toApplicationShouldTerminate: false) }
+                await store.stopLiveTools()
+                sender.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater
         case .alertSecondButtonReturn:
-            return .terminateNow
+            return stopLiveTools(store, then: sender)
         default:
             return .terminateCancel
         }
+    }
+
+    /// Quits once the pedal's tools are stopped, or after 3 s if the pedal does not answer.
+    @MainActor
+    private func stopLiveTools(_ store: Store, then sender: NSApplication) -> NSApplication.TerminateReply {
+        guard store.hasLiveTools else { return .terminateNow }
+        var replied = false
+        let reply = { @MainActor in
+            guard !replied else { return }
+            replied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor in
+            await store.stopLiveTools()
+            reply()
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            reply()
+        }
+        return .terminateLater
     }
 }

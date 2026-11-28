@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Mixer, drum machine and looper: the "Mixer" and "Tools" pages of the Prime app.
+/// Mixer, drum machine, looper and tuner: the "Mixer" and "Tools" pages of the Prime app.
 struct ToolsView: View {
-    enum Tab: String { case mixer, drum, looper }
+    enum Tab: String { case mixer, drum, looper, tuner }
 
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -14,10 +14,11 @@ struct ToolsView: View {
                 Text("Mezclador").tag(Tab.mixer)
                 Text("Caja de ritmos").tag(Tab.drum)
                 Text("Looper").tag(Tab.looper)
+                Text("Afinador").tag(Tab.tuner)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 420)
+            .frame(width: 520)
             .padding()
             Divider()
             Group {
@@ -25,6 +26,7 @@ struct ToolsView: View {
                 case .mixer: MixerPanel()
                 case .drum: DrumPanel()
                 case .looper: LooperPanel()
+                case .tuner: TunerPanel()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -370,6 +372,78 @@ struct LooperPanel: View {
         case "clear": return String(localized: "Borrar loop")
         default: return a
         }
+    }
+}
+
+// MARK: tuner
+
+struct TunerPanel: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let ref = 430 + store.raw("tuner ref")
+        VStack(spacing: 22) {
+            TunerDisplay(reading: store.tuner)
+                .frame(width: 520, height: 180)
+            if let w = store.tunerWarning {
+                Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).frame(width: 520)
+            }
+            Text("Toca una cuerda al aire. Mientras este panel está abierto, el pedal muestra su afinador; la nota llega por Bluetooth, aunque el pedal esté conectado por USB. En el pedal: mantén pulsado cualquier pedal para afinar y púlsalo otra vez para salir.")
+                .font(.caption).foregroundStyle(.secondary).frame(width: 520)
+            Form {
+                LabeledContent("Referencia (La)") {
+                    Stepper(value: Binding(get: { ref }, set: { v in Task { await store.setGlobal("tuner ref", String(v)) } }), in: 430...445) {
+                        Text("\(ref) Hz").monospacedDigit().frame(width: 70, alignment: .trailing)
+                    }
+                }
+                Toggle("Silenciar al afinar", isOn: Binding(get: { store.isOn("tuner mute") }, set: { on in Task { await store.setGlobal("tuner mute", on ? "on" : "off") } }))
+                    .help("La salida del pedal se silencia mientras el afinador está en pantalla")
+            }
+            .formStyle(.grouped)
+            .frame(width: 520)
+        }
+        .padding(.top, 20)
+        .task { await store.runTuner() }
+    }
+}
+
+/// Nearest note and a row of 21 marks from -50 to +50 cents, as the pedal reports them.
+private struct TunerDisplay: View {
+    let reading: TunerReading?
+
+    var body: some View {
+        let on = reading?.signal == true
+        let offset = reading?.offset ?? 10
+        let tint: Color = !on ? .secondary : reading!.inTune ? .green : abs(offset - 10) <= 2 ? .yellow : .orange
+        VStack(spacing: 14) {
+            Text(on ? (reading!.note ?? "").replacingOccurrences(of: "#", with: "♯") : "—")
+                .font(.system(size: 72, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .frame(height: 84)
+            HStack(spacing: 5) {
+                ForEach(0...20, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(on && i == offset ? AnyShapeStyle(tint) : i == 10 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
+                        .frame(width: 14, height: i == 10 ? 34 : on && i == offset ? 30 : 20)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: offset)
+            HStack {
+                Text("♭")
+                Spacer()
+                Text(status).font(.headline).foregroundStyle(on ? tint : .secondary)
+                Spacer()
+                Text("♯")
+            }
+            .font(.title3)
+            .foregroundStyle(.secondary)
+            .frame(width: 400)
+        }
+    }
+
+    private var status: String {
+        guard let r = reading, r.signal, let c = r.cents else { return String(localized: "Sin señal: toca una cuerda") }
+        return r.inTune ? String(localized: "Afinado") : String(format: "%+d cents", c)
     }
 }
 

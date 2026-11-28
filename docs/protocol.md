@@ -190,7 +190,8 @@ Same layout for reading (`0x11` → `0x12`) and writing (`0x13` → `0x14 [01]`)
 | 39 | Drum machine: volume | 0–100 |
 | 40–41 | Drum machine: tempo | u16, 40–260 BPM |
 | 42 | Drum machine: pattern | 0–59 (shown +1; 57–60 are metronomes) |
-| 43 / 44 | Tuner: reference A / silent tuning | unverified |
+| 43 | Tuner: reference A | 0–15 = 430–445 Hz (10 = 440) |
+| 44 | Tuner: silent tuning (output muted on the tuner page) | 0/1 |
 | 45 | Looper: sync with the drum machine | 0/1 |
 | 46 | Looper: volume | 0–100 |
 | 47 | Looper: selected song | 1–10 |
@@ -310,9 +311,29 @@ away and back left the global settings byte for byte identical.
 
 ### App screen (`0x41`)
 
-`0x41 [page]` → `0x42 [01]`. The Prime app sends it when it opens a screen: 0
-tempo sync, 1 drum machine, 2 tuner, 3 looper, 6 home. Page 3 shows the looper
-screen on the pedal. Page 2 may mute the output (tuner), so `p2` does not use it.
+`0x41 [page]` → `0x42 [01]`. The Prime app sends it when it opens a screen: 1
+drum machine, 2 tuner, 3 looper, 6 tempo sync, and 0 when it closes one (the
+pedal goes back to its preset screen). Page 3 shows the looper screen on the
+pedal. Page 2 shows the tuner (see below); with silent tuning on (global byte
+44), the output is muted until page 0 is set.
+
+### Tuner (`0x45`)
+
+On page 2 the pedal sends `0x45 [note, offset]` about seven times a second,
+until another page is set, with or without signal. **It sends them over
+Bluetooth only**: over USB it shows the tuner but sends nothing, whichever link
+set the page. With a USB link, `p2` opens a second, listen-only Bluetooth link
+for them.
+
+- note: 0 no signal, then 1 B, 2 C, 3 C#, 4 D, 5 D#, 6 E, 7 F, 8 F#, 9 G,
+  10 G#, 11 A, 12 A# (the Prime app's table);
+- offset: 0–20, 10 in tune, about 5 cents a step (±50 cents). A note tuned
+  up past +50 cents shows as the next note with a low offset.
+
+Verified with a bass: open A gave note 11, open E note 6, and tuning a string
+up moved the offset from below 10 to above it. Also verified: page 2 set over
+USB, reports received over Bluetooth. `p2 tuner on|read|off` and
+`p2 tuner live` use it; `p2 tuner ref` and `p2 tuner mute` set bytes 43 and 44.
 
 ### Drum machine and looper (live commands)
 

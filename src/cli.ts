@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { canWrite, loadConfig, setLocked } from "./config.js";
 import { cleanName, deleteFile, deviceBackup, downloadFile, FILE_KINDS, fileKind, listFiles, uploadFile, wavToIr } from "./files.js";
 import { decodeGlobals, DRUM_PATTERNS, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, MIXER_CHANNELS, rawGlobal, setGlobal, shownValue } from "./globals.js";
-import { drum, drumPatterns, groupSettings, looper, LOOPER_ACTIONS, looperSongs, saveLoop } from "./live.js";
+import { closeTunerListener, decodeTuner, drum, drumPatterns, groupSettings, looper, LOOPER_ACTIONS, looperSongs, saveLoop, tunerOff, tunerOn, tunerRead } from "./live.js";
 import { DeviceBusyError, P2 } from "./device.js";
 import { AndroidBridge, loadPairing, pair } from "./android.js";
 import { MODULE_TYPES, USER_FILE_TYPE } from "./models.js";
@@ -34,6 +34,9 @@ Uso:
   p2 drum [play|stop|pattern <n|nombre>|bpm <40-260>|level <0-100>|patterns]   Caja de ritmos
   p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|save <canción> <nombre>]
                                Looper (save guarda lo grabado en una canción vacía)
+  p2 tuner [live [segundos]|ref <430-445>|mute on|off|on|off|read]
+                               Afinador: live muestra la nota en directo (Ctrl-C para salir); ref es el La
+                               de referencia en Hz; mute silencia la salida mientras se afina
   p2 files [--json]            Ficheros de usuario en el pedal (GIR, GNR)
   p2 file get <tipo> <hueco> [destino]          Baja un IR/GNR (tipo: gir, drive, preamp, entire)
   p2 file put <tipo> <hueco> <fichero> [--name N]   Sube un .wav/.gir (IR) o .gnr al hueco
@@ -251,6 +254,44 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
           const r = await applyGlobals(p2, [[`looper ${sub}`, vals.join(" ")]]);
           print(json, r, () => formatChanges(r));
         } else throw new Error(L("Uso: p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|songs|save <canción> <nombre>]", "Usage: p2 looper [rec|play|stop|undo|clear|level <0-100>|sync on|off|song <1-10>|songs|save <song> <name>]"));
+        break;
+      }
+      case "tuner": {
+        const [sub, ...vals] = rest;
+        if (!sub) {
+          const st = await groupSettings(p2, "tuner");
+          print(json, st, () => formatGroup(st));
+        } else if (sub === "on") {
+          const r = await tunerOn(p2);
+          print(json, r, () => L("Afinador en la pantalla del pedal", "Tuner on the pedal's screen") + (r.warning ? `\n${r.warning}` : ""));
+        } else if (sub === "off") {
+          print(json, await tunerOff(p2), () => L("Afinador cerrado", "Tuner closed"));
+        } else if (sub === "read") {
+          const r = await tunerRead(p2);
+          print(json, r, () => (r.reading ? formatTuner(r.reading) : L("Sin lecturas: ¿está el afinador en pantalla? (p2 tuner on)", "No readings: is the tuner on screen? (p2 tuner on)")));
+        } else if (sub === "live") {
+          const seconds = vals[0] === undefined ? 300 : Number(vals[0]);
+          if (!(seconds > 0)) throw new Error(L("Uso: p2 tuner live [segundos]", "Usage: p2 tuner live [seconds]"));
+          const on = await tunerOn(p2);
+          if (on.warning) process.stderr.write(on.warning + "\n");
+          let stop = false;
+          const onInt = () => void (stop = true);
+          process.once("SIGINT", onInt);
+          try {
+            const end = Date.now() + seconds * 1000;
+            while (!stop && Date.now() < end) {
+              const { reading } = await tunerRead(p2, 150);
+              if (reading) out(json ? JSON.stringify(reading) + "\n" : "\r" + formatTuner(reading).padEnd(48));
+            }
+          } finally {
+            process.off("SIGINT", onInt);
+            await tunerOff(p2);
+            if (!json) out("\n");
+          }
+        } else if ((sub === "ref" || sub === "mute") && vals.length) {
+          const r = await applyGlobals(p2, [[`tuner ${sub}`, vals.join(" ")]]);
+          print(json, r, () => formatChanges(r));
+        } else throw new Error(L("Uso: p2 tuner [live [segundos]|ref <430-445>|mute on|off|on|off|read]", "Usage: p2 tuner [live [seconds]|ref <430-445>|mute on|off|on|off|read]"));
         break;
       }
       case "files": {
@@ -503,7 +544,10 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
         throw new Error(L(`Orden desconocida: ${cmd}. Prueba p2 help.`, `Unknown command: ${cmd}. Try p2 help.`));
     }
   } finally {
-    if (!shared) p2.close();
+    if (!shared) {
+      closeTunerListener(); // a one-off "p2 tuner on" leaves the pedal on the tuner, but not a connection open
+      p2.close();
+    }
   }
 }
 
@@ -551,6 +595,14 @@ function mixerChanges(args: string[]): [string, string][] {
 
 const fmtValue = (v: { value: string | number | boolean; unit?: string } | undefined) =>
   !v ? "?" : typeof v.value === "boolean" ? (v.value ? "on" : "off") : `${v.value}${v.unit ? " " + v.unit : ""}`;
+
+/** One tuner reading as a line: note, a needle on a ±50 cent scale, the deviation. */
+function formatTuner(r: ReturnType<typeof decodeTuner>) {
+  if (!r.signal) return L("—   sin señal", "—   no signal");
+  const scale = Array.from({ length: 21 }, (_, i) => (i === r.offset ? "●" : i === 10 ? "|" : "·")).join("");
+  const dev = r.inTune ? L("afinado", "in tune") : `${r.cents! > 0 ? "+" : ""}${r.cents} cents`;
+  return `${r.note!.padEnd(3)} ${scale}  ${dev}`;
+}
 
 function formatGroup(st: Record<string, { label: string; value: string | number | boolean; unit?: string }>) {
   return Object.entries(st).map(([k, v]) => `${v.label.padEnd(18)} ${fmtValue(v)}   (${k})`).join("\n");
@@ -697,6 +749,7 @@ async function serve() {
       id = req.id;
       const args: string[] = (req.args ?? []).map(String);
       if (args[0] === "close") {
+        closeTunerListener();
         device?.close();
         device = null;
         reply({ id, ok: true, data: null });
@@ -720,6 +773,7 @@ async function serve() {
       reply({ id, ok: false, error: message });
     }
   }
+  closeTunerListener();
   device?.close();
 }
 

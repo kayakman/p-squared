@@ -123,3 +123,10 @@
 "Se pierde lo que haya en el looper. Las canciones guardadas no se tocan." = "Whatever is in the looper is lost. Saved songs are not touched.";
 "Solo se ofrecen canciones vacías: una guardada no se sobrescribe." = "Only empty songs are offered: a saved song is never overwritten.";
 "Loop guardado en la canción %lld" = "Loop saved to song %lld";
+"Afinador" = "Tuner";
+"Toca una cuerda al aire. Mientras este panel está abierto, el pedal muestra su afinador; la nota llega por Bluetooth, aunque el pedal esté conectado por USB. En el pedal: mantén pulsado cualquier pedal para afinar y púlsalo otra vez para salir." = "Play an open string. While this panel is open, the pedal shows its tuner; the note comes over Bluetooth, even when the pedal is connected by USB. On the pedal: hold any footswitch to tune and press it again to leave.";
+"Referencia (La)" = "Reference (A)";
+"Silenciar al afinar" = "Mute while tuning";
+"La salida del pedal se silencia mientras el afinador está en pantalla" = "The pedal's output is muted while the tuner is on screen";
+"Sin señal: toca una cuerda" = "No signal: play a string";
+"Afinado" = "In tune";

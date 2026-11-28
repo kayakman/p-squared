@@ -77,6 +77,8 @@ export class SimP2 extends EventEmitter implements TransportLike {
 
   drumPlaying = false;
   looperStatus = 0;
+  page = 0;
+  private tunerTimer: ReturnType<typeof setInterval> | null = null;
   songs = new Map<number, string>(); // looper song slot -> name
 
   /** A simulated pedal with made-up demo presets and files (P2_TRANSPORT=sim). */
@@ -118,7 +120,24 @@ export class SimP2 extends EventEmitter implements TransportLike {
     return report.length;
   }
 
-  close() {}
+  close() {
+    this.setPage(0);
+  }
+
+  /** On the tuner page the pedal streams 0x45 [note, offset]: here an A that rings sharp and settles. */
+  private setPage(page: number) {
+    this.page = page;
+    if (this.tunerTimer) clearInterval(this.tunerTimer);
+    this.tunerTimer = null;
+    if (page !== 2) return;
+    let t = 0;
+    this.tunerTimer = setInterval(() => {
+      const phase = t++ % 40;
+      const payload = phase >= 34 ? [0, 0] : [11, Math.max(10, 16 - Math.floor(phase / 4))];
+      this.emit("data", Buffer.concat([encodePacket(0x45, payload), Buffer.alloc(16)]));
+    }, 140);
+    this.tunerTimer.unref();
+  }
 
   private handle(cmd: number, d: number[]): [number, number[]] | null {
     switch (cmd) {
@@ -230,6 +249,9 @@ export class SimP2 extends EventEmitter implements TransportLike {
       case 0x47:
         this.drumPlaying = d[0] === 1;
         return [0x48, [d[0], 0]];
+      case 0x41:
+        this.setPage(d[0]);
+        return [0x42, [1]];
       case 0x4d:
         this.looperStatus = d[0];
         return [0x4e, [d[0]]];

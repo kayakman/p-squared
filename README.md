@@ -27,16 +27,19 @@ Bluetooth, without the Prime app. It has two parts:
 
   ![IR and capture manager](docs/screenshots/ir-manager.png)
 
-- **Mixer, drum machine and looper.** Mixer faders, mute, pan, master and
+- **Mixer, drum machine, looper and tuner.** Mixer faders, mute, pan, master and
   mono/stereo. The drum machine has 56 grooves and 4 metronomes, with tempo, tap
   tempo and volume. The looper has record/dub, play, stop, undo, clear, song
-  slots and drum sync.
+  slots and drum sync. The tuner shows the note the pedal detects, with its
+  reference pitch (430–445 Hz) and silent tuning.
 
   ![Mixer](docs/screenshots/mixer.png)
 
   | Drum machine | Looper |
   |---|---|
   | ![Drum machine](docs/screenshots/drum-machine.png) | ![Looper](docs/screenshots/looper.png) |
+
+  ![Tuner](docs/screenshots/tuner.png)
 - **Global settings.** Cabsim, Global EQ, input gain and the EFX section
   (compressor, EQ, reverb).
 - **Safe by design.** Optional per-preset locks, unsaved-change prompts (also
@@ -107,6 +110,7 @@ p2 global geq 100 -1.5               # global settings
 p2 mixer usb -3 · p2 mixer vocal mute · p2 mixer master stereo
 p2 drum play · p2 drum pattern rock02 · p2 drum bpm 96
 p2 looper rec · p2 looper play · p2 looper save 3 "Intro"
+p2 tuner live · p2 tuner ref 442 · p2 tuner mute off
 p2 file put gir 9 cab.wav            # upload an IR
 p2 backup --files                    # all presets to JSON, plus every IR/GNR
 p2 restore 10D backups/<date>/p2-backup.json

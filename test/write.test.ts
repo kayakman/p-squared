@@ -239,6 +239,28 @@ test("caja de ritmos y looper: órdenes en vivo y canciones", async () => {
   await assert.rejects(p2.send(0x4b, [3, 2]), /no permitida/);
 });
 
+import { decodeTuner, tunerOff, tunerOn, tunerRead } from "../src/live.ts";
+
+test("afinador: referencia, silencio, página y lecturas", async () => {
+  const ref = findGlobal("tuner ref");
+  assert.equal(rawGlobal(ref, "440"), 10);
+  assert.equal(rawGlobal(ref, "432 Hz"), 2);
+  assert.equal(shownValue(ref, 15), 445);
+  assert.throws(() => rawGlobal(ref, "446"), /430 a 445/);
+  assert.deepEqual(decodeTuner(Buffer.from([11, 10])), { signal: true, note: "A", offset: 10, cents: 0, inTune: true });
+  assert.equal(decodeTuner(Buffer.from([6, 7])).cents, -15);
+  assert.equal(decodeTuner(Buffer.from([0, 0])).signal, false);
+  const { fake, p2 } = setup();
+  assert.equal((await tunerRead(p2, 50)).reading, null); // tuner page not shown
+  await tunerOn(p2);
+  assert.equal(fake.page, 2);
+  const r = await tunerRead(p2, 400);
+  assert.equal(r.reading?.note, "A");
+  await tunerOff(p2);
+  assert.equal(fake.page, 0);
+  assert.equal((await tunerRead(p2, 300)).reading, null);
+});
+
 import net from "node:net";
 import { AndroidBridge } from "../src/android.ts";
 

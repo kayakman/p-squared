@@ -44,7 +44,7 @@ const GLOBALS_WRITE = 0x13;
 export const LIVE_COMMANDS = {
   drum: { cmd: 0x47, reply: 0x48 }, // 71
   looper: { cmd: 0x4d, reply: 0x4e }, // 77
-  page: { cmd: 0x41, reply: 0x42 }, // 65, [page]: the app's current screen (1 drums, 3 looper, 6 home)
+  page: { cmd: 0x41, reply: 0x42 }, // 65, [page]: the app's current screen (0 none, 1 drums, 2 tuner, 3 looper, 6 tempo sync)
 };
 
 // Looper song memory: [1, song, sync, name×20] stores the loop just recorded (reply 0x4c).
@@ -140,6 +140,15 @@ export class P2 {
     }
   }
 
+  /**
+   * A second link over Bluetooth, only to listen: the pedal sends its tuner reports
+   * over Bluetooth and not over USB.
+   */
+  static async openBluetooth(): Promise<P2 | null> {
+    if (!bleAvailable()) return null;
+    return new P2(await BleTransport.connect(), "ble");
+  }
+
   close() {
     try {
       this.hid.close();
@@ -187,15 +196,22 @@ export class P2 {
     }
     const run = () =>
       new Promise<Packet[]>((resolve) => {
-        const before = this.events.length;
+        const before = new Set(this.events); // not an index: takeEvents() may drop packets meanwhile
         const pkt = encodePacket(cmd, payload);
         if (this.debug) console.error(`-> ${pkt.toString("hex")}`);
         for (const r of toReports(pkt)) this.hid.write(r);
-        setTimeout(() => resolve(this.events.slice(before)), settleMs);
+        setTimeout(() => resolve(this.events.filter((e) => !before.has(e))), settleMs);
       });
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => {});
     return p;
+  }
+
+  /** Removes and returns the unsolicited packets of one command received so far. */
+  takeEvents(cmd: number): Packet[] {
+    const out = this.events.filter((e) => e.cmd === cmd);
+    if (out.length) this.events = this.events.filter((e) => e.cmd !== cmd);
+    return out;
   }
 
   /** Drum machine / looper transport. Returns the state the pedal reports back, if it does. */

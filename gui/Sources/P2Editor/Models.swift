@@ -187,3 +187,22 @@ struct LooperReply: Decodable {
     let action: String
     let status: Int?
 }
+
+/// One tuner report: the nearest note and how far off it is (offset 0-20, 10 = in tune).
+struct TunerReading: Decodable, Equatable {
+    let signal: Bool
+    let note: String?
+    let offset: Int?
+    let cents: Int?
+    let inTune: Bool
+}
+
+struct TunerReply: Decodable {
+    let reading: TunerReading?
+}
+
+/// `readings` is false when the pedal's reports cannot be received (they only come over Bluetooth).
+struct TunerOnReply: Decodable {
+    let readings: Bool?
+    let warning: String?
+}

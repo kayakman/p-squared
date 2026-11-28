@@ -56,7 +56,7 @@ struct ContentView: View {
             switch demoSheet {
             case "files": showFiles = true
             case "globals": showGlobals = true
-            case "mixer", "drum", "looper": showTools = true
+            case "mixer", "drum", "looper", "tuner": showTools = true
             default: break
             }
         }
