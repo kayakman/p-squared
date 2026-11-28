@@ -120,3 +120,8 @@ The screenshots were taken that way.
 A personal, unofficial interoperability project. It is not affiliated with or
 endorsed by Mooer, and it contains no code or assets from Mooer. Use it at your
 own risk, and keep a backup (`p2 backup --files`, `p2 device-backup`).
+
+## License
+
+[MIT](LICENSE). Mooer, Prime and the names of the pedal's models are
+trademarks of their respective owners and are used only to describe compatibility.
