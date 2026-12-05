@@ -261,6 +261,34 @@ test("afinador: referencia, silencio, página y lecturas", async () => {
   assert.equal((await tunerRead(p2, 300)).reading, null);
 });
 
+import { catalogText, generatePresets } from "../src/ai.ts";
+
+test("IA: catálogo con lo que imita cada modelo y variantes comprobadas", async () => {
+  const cat = catalogText();
+  assert.match(cat, /808 \[Ibanez TS 808 overdrive pedal\]/);
+  assert.match(cat, /module "eq"/);
+  // A stand-in for Claude Code: answers with one good variant and one almost silent.
+  const good = { name: "Clean", summary: "ok", chain: [
+    { module: "amp", model: "65 US DLX", enabled: true, params: { Gain: 20, Bass: 50, Mid: 50, Treble: 50, Presence: 50, Master: 60 } },
+    { module: "cab", model: "US DLX 112", enabled: true, params: { Gain: 50, "Low Cut": 80, "High Cut": 8000 } },
+  ] };
+  const quiet = structuredClone(good);
+  quiet.name = "Quiet";
+  quiet.chain[0].params.Master = 0;
+  const fake = path.join(tmp, "claude");
+  const reply = { is_error: false, total_cost_usd: 0.01, modelUsage: { "fake-model": {} }, structured_output: { variants: [good, quiet], notes: "n" } };
+  fs.writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\necho '${JSON.stringify(reply)}'\n`, { mode: 0o755 });
+  process.env.P2_CLAUDE = fake;
+  try {
+    const r = await generatePresets(null, "clean", { count: 2 });
+    assert.deepEqual(r.variants.map((v) => v.name), ["Clean"]);
+    assert.match(r.rejected[0], /Master 0 is too low/);
+    assert.equal(r.costUsd, 0.02); // asked twice: the second time with the problems found
+  } finally {
+    delete process.env.P2_CLAUDE;
+  }
+});
+
 import net from "node:net";
 import { AndroidBridge } from "../src/android.ts";
 

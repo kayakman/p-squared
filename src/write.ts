@@ -253,7 +253,7 @@ export interface TargetPreset {
   chain: TargetModule[];
 }
 
-async function normalizeTarget(p2: P2, t: TargetPreset) {
+export async function normalizeTarget(p2: P2, t: TargetPreset) {
   if (!Array.isArray(t.chain)) throw new Error(L('El JSON necesita un "chain" con la lista de módulos.', 'The JSON needs a "chain" with the list of modules.'));
   if (t.chain.length > 20) throw new Error(L("Una cadena admite como máximo 20 módulos.", "A chain takes at most 20 modules."));
   if (t.name !== undefined) nameBytes(t.name);

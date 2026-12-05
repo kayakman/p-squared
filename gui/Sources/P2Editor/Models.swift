@@ -206,3 +206,22 @@ struct TunerOnReply: Decodable {
     let readings: Bool?
     let warning: String?
 }
+
+/// `p2 ai`: presets made by Claude, already checked and saved as JSON files.
+struct AiReply: Decodable {
+    struct Module: Decodable {
+        let enabled: Bool?
+    }
+    struct Variant: Decodable {
+        let name: String
+        let summary: String
+        let chain: [Module]
+        /// Each module as text, parameters in the pedal's order.
+        let lines: [String]
+    }
+    let variants: [Variant]
+    let notes: String
+    let files: [String]
+    let rejected: [String]
+    let pedal: Bool
+}

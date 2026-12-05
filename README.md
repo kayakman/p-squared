@@ -40,6 +40,12 @@ Bluetooth, without the Prime app. It has two parts:
   | ![Drum machine](docs/screenshots/drum-machine.png) | ![Looper](docs/screenshots/looper.png) |
 
   ![Tuner](docs/screenshots/tuner.png)
+- **AI presets.** Describe a sound ("Billie Jean bass, dry studio punch") and
+  get several variants built from the pedal's own models, IRs and captures. It
+  runs Claude through the Claude Code CLI already signed in on the Mac (no API
+  key). Every variant is checked like `p2 apply` would (models, ranges, every
+  parameter given, no near-silent levels) and saved as JSON; nothing is written
+  to the pedal until you apply one.
 - **Global settings.** Cabsim, Global EQ, input gain and the EFX section
   (compressor, EQ, reverb).
 - **Safe by design.** Optional per-preset locks, unsaved-change prompts (also
@@ -111,6 +117,8 @@ p2 mixer usb -3 · p2 mixer vocal mute · p2 mixer master stereo
 p2 drum play · p2 drum pattern rock02 · p2 drum bpm 96
 p2 looper rec · p2 looper play · p2 looper save 3 "Intro"
 p2 tuner live · p2 tuner ref 442 · p2 tuner mute off
+p2 ai "Billie Jean bass, dry 80s studio" --instrument bass   # AI presets, saved to presets-ai/
+p2 ai "more bite, less low end" --from 10D                  # edit an existing preset
 p2 file put gir 9 cab.wav            # upload an IR
 p2 backup --files                    # all presets to JSON, plus every IR/GNR
 p2 restore 10D backups/<date>/p2-backup.json
@@ -142,6 +150,9 @@ line), so both share the same checks.
 
 `P2_TRANSPORT=sim` runs everything against a simulated pedal with made-up presets.
 The screenshots were taken that way.
+
+What writing or patching the pedal's firmware would take (image format, update
+path, costs, open questions) is studied in [docs/firmware.md](docs/firmware.md).
 
 ## Notice
 

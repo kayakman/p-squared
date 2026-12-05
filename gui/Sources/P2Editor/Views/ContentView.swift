@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var showGlobals = false
     @State private var showFiles = false
     @State private var showTools = false
+    @State private var showAi = false
     // Launch arguments used to stage screenshots (e.g. -demoSheet files).
     @AppStorage("demoSheet") private var demoSheet = ""
 
@@ -39,6 +40,8 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup {
                 if store.busy || store.paramInFlight { ProgressView().controlSize(.small) }
+                Button { showAi = true } label: { Label("Crear con IA", systemImage: "sparkles") }
+                    .disabled(store.catalog == nil)
                 Button { showFiles = true } label: { Label("IR y capturas", systemImage: "waveform.badge.plus") }
                     .disabled(store.files.isEmpty)
                 Button { showTools = true } label: { Label("Mezclador, ritmos y looper", systemImage: "slider.vertical.3") }
@@ -57,11 +60,13 @@ struct ContentView: View {
             case "files": showFiles = true
             case "globals": showGlobals = true
             case "mixer", "drum", "looper", "tuner": showTools = true
+            case "ai": showAi = true
             default: break
             }
         }
         .sheet(isPresented: $showGlobals) { GlobalsView() }
         .sheet(isPresented: $showFiles) { FilesView() }
+        .sheet(isPresented: $showAi) { AiView() }
         .sheet(isPresented: $showTools) { ToolsView(tab: ToolsView.Tab(rawValue: demoSheet) ?? .mixer) }
         .alert(unsavedTitle, isPresented: Binding(get: { store.switchRequest != nil }, set: { if !$0 { store.switchRequest = nil } })) {
             let target = store.switchRequest

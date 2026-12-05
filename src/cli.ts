@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { canWrite, loadConfig, setLocked } from "./config.js";
 import { cleanName, deleteFile, deviceBackup, downloadFile, FILE_KINDS, fileKind, listFiles, uploadFile, wavToIr } from "./files.js";
 import { decodeGlobals, DRUM_PATTERNS, findGlobal, GLOBAL_DEFS, INPUT_GAIN_STEPS, MIXER_CHANNELS, rawGlobal, setGlobal, shownValue } from "./globals.js";
+import { AiVariant, generatePresets, saveVariants } from "./ai.js";
 import { closeTunerListener, decodeTuner, drum, drumPatterns, groupSettings, looper, LOOPER_ACTIONS, looperSongs, saveLoop, tunerOff, tunerOn, tunerRead } from "./live.js";
 import { DeviceBusyError, P2 } from "./device.js";
 import { AndroidBridge, loadPairing, pair } from "./android.js";
@@ -37,6 +38,9 @@ Uso:
   p2 tuner [live [segundos]|ref <430-445>|mute on|off|on|off|read]
                                Afinador: live muestra la nota en directo (Ctrl-C para salir); ref es el La
                                de referencia en Hz; mute silencia la salida mientras se afina
+  p2 ai "<petición>" [--from <preset>] [--variants <1-5>] [--instrument bajo|guitarra] [--model opus|sonnet]
+                               Crea presets con IA (Claude, vía Claude Code) y los guarda en presets-ai/
+                               sin tocar el pedal; para oírlos: p2 apply 10D <fichero> --select
   p2 files [--json]            Ficheros de usuario en el pedal (GIR, GNR)
   p2 file get <tipo> <hueco> [destino]          Baja un IR/GNR (tipo: gir, drive, preamp, entire)
   p2 file put <tipo> <hueco> <fichero> [--name N]   Sube un .wav/.gir (IR) o .gnr al hueco
@@ -87,7 +91,7 @@ Opciones:
   --debug    Muestra las tramas USB por stderr
 `;
 
-const VALUE_OPTIONS = new Set(["--name"]);
+const VALUE_OPTIONS = new Set(["--name", "--from", "--variants", "--instrument", "--model"]);
 
 let out = (s: string) => void process.stdout.write(s);
 
@@ -141,6 +145,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
   }
   if (flags.has("--ble")) process.env.P2_TRANSPORT = "ble";
   if (flags.has("--usb")) process.env.P2_TRANSPORT = "usb";
+  if (cmd === "ai") return aiCommand(rest, options, json, shared);
   const p2 = shared ? await shared() : await P2.open();
   p2.debug = flags.has("--debug");
   autoSelect = flags.has("--select");
@@ -552,6 +557,7 @@ async function main(argv: string[], shared?: () => Promise<P2>) {
 }
 
 const BACKUP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "backups");
+const AI_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "presets-ai");
 
 let autoSelect = false;
 // In serve mode a slider drag sends many writes: one snapshot per preset and session is enough.
@@ -595,6 +601,52 @@ function mixerChanges(args: string[]): [string, string][] {
 
 const fmtValue = (v: { value: string | number | boolean; unit?: string } | undefined) =>
   !v ? "?" : typeof v.value === "boolean" ? (v.value ? "on" : "off") : `${v.value}${v.unit ? " " + v.unit : ""}`;
+
+/**
+ * p2 ai: the pedal is only read (user files, --from preset). Without it the presets are
+ * still made, from the catalog alone.
+ */
+async function aiCommand(rest: string[], options: Record<string, string>, json: boolean, shared?: () => Promise<P2>) {
+  const request = rest.join(" ").trim();
+  if (!request) throw new Error(L('Uso: p2 ai "<petición>" [--from <preset>] [--variants <1-5>] [--instrument bajo|guitarra]', 'Usage: p2 ai "<request>" [--from <preset>] [--variants <1-5>] [--instrument bass|guitar]'));
+  let p2: P2 | null = null;
+  try {
+    p2 = shared ? await shared() : await P2.open();
+  } catch (e) {
+    if (options["--from"]) throw e;
+    if (!json) process.stderr.write(L(`Sin pedal (${(e as Error).message}): sin tus IR ni capturas.\n`, `No pedal (${(e as Error).message}): without your IRs and captures.\n`));
+  }
+  try {
+    const base = options["--from"] && p2 ? await nameUserSlots(p2, decodePreset(await p2.read("presetParams", [parsePresetRef(options["--from"])]))) : undefined;
+    const count = Number(options["--variants"] ?? (base ? 1 : 3));
+    if (!Number.isInteger(count) || count < 1 || count > 5) throw new Error(L("--variants: de 1 a 5.", "--variants: 1 to 5."));
+    if (!json) process.stderr.write(L("Pidiendo presets a Claude (puede tardar un minuto)…\n", "Asking Claude for presets (it may take a minute)…\n"));
+    const r = await generatePresets(p2, request, { count, base, instrument: options["--instrument"], model: options["--model"] });
+    const saved = saveVariants(AI_ROOT, r);
+    // Each module also as a line, in parameter order (JSON objects lose it on the app's side).
+    const variants = r.variants.map((v) => ({ ...v, lines: v.chain.map(aiModuleLine) }));
+    print(json, { ...r, variants, pedal: !!p2, dir: saved.dir, files: saved.files }, () => formatAi(r, saved.files));
+  } finally {
+    if (!shared) p2?.close();
+  }
+}
+
+function aiModuleLine(m: AiVariant["chain"][number]) {
+  const params = Object.entries(m.params ?? {}).map(([n, x]) => `${n} ${x}`).join(", ");
+  return `${m.module} ${m.userFile ? `[${m.userFile}]` : m.model}${m.enabled === false ? L(" (apagado)", " (off)") : ""} · ${params}`;
+}
+
+/** AI presets: each variant's idea and chain, then how to try them. */
+function formatAi(r: Awaited<ReturnType<typeof generatePresets>>, files: string[]) {
+  const rel = (f: string) => path.relative(process.cwd(), f) || f;
+  const blocks = r.variants.map((v, i) => {
+    const chain = v.chain.map((m, k) => `   ${k + 1}. ${aiModuleLine(m)}`);
+    return `${i + 1}. ${v.name} — ${v.summary}\n${chain.join("\n")}\n   ${rel(files[i])}`;
+  });
+  const rejected = r.rejected.length ? `\n${L("Descartadas", "Rejected")}: ${r.rejected.join(" · ")}` : "";
+  return `${blocks.join("\n\n")}\n\n${r.notes}${rejected}\n\n` +
+    L(`Para oír una: p2 apply 10D ${rel(files[0])} --select   (${r.model}, ${r.costUsd} USD)`, `To hear one: p2 apply 10D ${rel(files[0])} --select   (${r.model}, ${r.costUsd} USD)`);
+}
 
 /** One tuner reading as a line: note, a needle on a ±50 cent scale, the deviation. */
 function formatTuner(r: ReturnType<typeof decodeTuner>) {

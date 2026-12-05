@@ -5,3 +5,4 @@ scratch/
 .DS_Store
 .p2-state.json
 android/build/
+presets-ai/

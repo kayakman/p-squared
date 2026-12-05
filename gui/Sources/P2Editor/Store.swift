@@ -386,6 +386,35 @@ final class Store {
         }
     }
 
+    // MARK: AI presets
+
+    var aiReply: AiReply?
+    var aiRunning = false
+
+    /// Asks `p2 ai` for presets (it can take half a minute); nothing is written to the pedal.
+    func aiGenerate(request: String, instrument: String, count: Int, fromCurrent: Bool) async {
+        aiRunning = true
+        defer { aiRunning = false }
+        var args = ["ai", request, "--variants", String(count), "--instrument", instrument]
+        if fromCurrent, let p = preset { args += ["--from", p.slot] }
+        do {
+            aiReply = try await client.decode(AiReply.self, args)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Loads a variant into the active preset, unsaved, as an edit would.
+    func aiTry(_ i: Int) async {
+        guard let r = aiReply, i < r.files.count, let p = preset else { return }
+        await perform(reload: true) {
+            _ = try await self.client.run(["apply", p.slot, r.files[i]])
+            self.dirty = true
+            self.message = String(localized: "\(r.variants[i].name) cargado en \(p.slot), sin guardar")
+        }
+    }
+
     // MARK: tuner
 
     /// Latest tuner report while the tuner panel is open.
